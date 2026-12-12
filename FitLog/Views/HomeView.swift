@@ -14,6 +14,7 @@ struct WeightPoint: Identifiable {
 /// FAB（S02）とヘッダーのボタンは `AppRoute` で各画面へつなぐ。
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var healthKit = HealthKitService()
     @State private var weightSamples: [WeightPoint] = []
     @State private var weekly: WeeklySummary?
@@ -40,6 +41,13 @@ struct HomeView: View {
         // 記録画面からホームへ戻ったら集計を読み直す。
         .onChange(of: navigator.path.count) { _, count in
             if count == 0 { reloadDashboard() }
+        }
+        // アプリが前面に戻ったとき・日付が変わったときも、「今週」「今日」を基準に読み直す。
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refreshForNewDay() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            refreshForNewDay()
         }
         .alert("記録を読み込めませんでした", isPresented: Binding(get: { retryAction != nil }, set: { if !$0 { retryAction = nil } })) {
             Button("再試行") {
@@ -88,14 +96,11 @@ struct HomeView: View {
             }
             .background(Theme.background)
             .task {
+                // 画面へ戻るたびに呼ばれるが、許可の確認と変更の監視は1回だけ始める（監視の重複を防ぐ）。
                 _ = await healthKit.requestAuthorization()
-                weightSamples = await healthKit.fetchRecentWeightSamples(days: 30)
-                    .map { WeightPoint(date: $0.date, weightKg: $0.weightKg) }
+                await reloadWeights()
                 healthKit.startObserving {
-                    Task {
-                        weightSamples = await healthKit.fetchRecentWeightSamples(days: 30)
-                            .map { WeightPoint(date: $0.date, weightKg: $0.weightKg) }
-                    }
+                    Task { @MainActor in await reloadWeights() }
                 }
             }
 
@@ -104,6 +109,18 @@ struct HomeView: View {
                 open(item)
             }
         }
+    }
+
+    /// 日付が変わった可能性があるときの読み直し（週間目標・休息・体重グラフの期間）。
+    private func refreshForNewDay() {
+        reloadDashboard()
+        Task { await reloadWeights() }
+    }
+
+    /// 体重グラフ（直近30日の日次代表値）をヘルスケアから読み直す。
+    private func reloadWeights() async {
+        weightSamples = await healthKit.fetchRecentWeightSamples(days: 30)
+            .map { WeightPoint(date: $0.date, weightKg: $0.weightKg) }
     }
 
     /// 週間目標と休息リングを記録から読み直す。失敗したら両方を消して再試行を出す。

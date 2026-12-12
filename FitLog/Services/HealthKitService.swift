@@ -16,6 +16,10 @@ struct BodySample {
 @MainActor
 final class HealthKitService: ObservableObject {
     private let store = HKHealthStore()
+    /// 実行中の変更監視。画面へ戻るたびに増えないよう、1回だけ始める。
+    private var observerQueries: [HKObserverQuery] = []
+    /// 監視から呼ぶ処理（最後に渡されたもの）。
+    private var onChange: (() -> Void)?
 
     static let readTypes: Set<HKObjectType> = {
         var types: Set<HKObjectType> = []
@@ -81,17 +85,30 @@ final class HealthKitService: ObservableObject {
     }
 
     /// ヘルスケアの変更を検知する（アプリ表示時＋バックグラウンド更新）。
+    /// 2回目以降の呼び出しでは監視を増やさず、呼ぶ処理だけを差し替える。
     func startObserving(onChange: @escaping () -> Void) {
-        guard isAvailable else { return }
+        self.onChange = onChange
+        guard isAvailable, observerQueries.isEmpty else { return }
         for type in Self.readTypes {
             guard let sampleType = type as? HKSampleType else { continue }
-            let query = HKObserverQuery(sampleType: sampleType, predicate: nil) { _, completionHandler, _ in
-                onChange()
+            let query = HKObserverQuery(sampleType: sampleType, predicate: nil) { [weak self] _, completionHandler, _ in
+                Task { @MainActor in self?.onChange?() }
                 completionHandler()
             }
             store.execute(query)
+            observerQueries.append(query)
         }
     }
+
+    /// 監視を止める（サービスを手放すとき）。
+    func stopObserving() {
+        for query in observerQueries { store.stop(query) }
+        observerQueries.removeAll()
+        onChange = nil
+    }
+
+    /// 実行中の監視の数（テスト・確認用）。
+    var observerCount: Int { observerQueries.count }
 
     // MARK: - Private
 
