@@ -11,7 +11,8 @@ struct SessionEditorView: View {
     @Query private var sessions: [WorkoutSession]
     @Query(sort: \WorkoutExercise.order) private var allItems: [WorkoutExercise]
     @State private var restTimer = RestTimer()
-    private let notifier = RestNotifier()
+    /// 休憩通知（世代番号を持つので、画面の作り直しで失わないよう State に置く）。
+    @State private var notifier = RestNotifier()
     @State private var confirmDeleteAll = false
     @State private var saveError: String?
     @State private var otherActiveId: UUID?
@@ -107,8 +108,9 @@ struct SessionEditorView: View {
         restTimer.start(seconds: item.restSec)
         let name = try? store.fetchExercise(id: item.exerciseId)?.name
         let enabled = store.restTimerNotificationEnabled()
-        let seconds = item.restSec
-        Task { await notifier.schedule(seconds: seconds, exerciseName: name, enabled: enabled) }
+        // 画面のタイマーと同じ終了時刻に合わせる
+        let endDate = restTimer.endDate
+        Task { await notifier.schedule(until: endDate, exerciseName: name, enabled: enabled) }
     }
 
     // MARK: - 下部バー

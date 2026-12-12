@@ -1,14 +1,16 @@
 import Foundation
 import SwiftData
 
-/// S10「記録」タブの1日分（完了したセッション1件ぶん）。
+/// S10「記録」タブの1日分（同じ日に完了したセッションが複数あれば1日にまとめる）。
 struct ExerciseDayRecord: Identifiable {
-    var id: UUID { session.id }
-    let session: WorkoutSession
+    var id: Date { day }
+    /// その日の0時（端末の暦）。
+    let day: Date
+    /// その日のセット（完了セット。セッションの時刻順、各セッション内は並び順）。
     let sets: [WorkoutSet]
     let recordType: RecordType
 
-    var date: Date { WorkoutStore.sortDate(of: session) }
+    var date: Date { day }
     /// その日の総ボリューム（完了セット）。
     var volumeKg: Double { WorkoutStore.volume(of: sets, recordType: recordType) }
     /// その日の消費カロリー（完了セット）。
@@ -19,6 +21,16 @@ struct ExerciseDayRecord: Identifiable {
     var maxSetVolume: Double { Calculations.maxSetVolume(sets: completed.map { ($0.weightKg, $0.reps) }) }
 
     private var completed: [WorkoutSet] { sets.filter(\.isCompleted) }
+}
+
+/// 「データを移行する」の前に見せる対象範囲（S10）。
+struct MigrationPreview: Equatable {
+    /// 移す記録（移行元の種目が入った記録）の件数。予定・実施中を含む。
+    let movingItems: Int
+    /// そのうち予定・実施中の件数。
+    let movingUnfinished: Int
+    /// 移行先にもとからある記録の件数（そのまま残り、移した記録と見分けがつかなくなる）。
+    let targetExisting: Int
 }
 
 /// S10「記録」タブの中身（SPEC.md §3 S10、§6）。
@@ -38,23 +50,28 @@ extension WorkoutStore {
 
     // MARK: - S10 記録
 
-    /// その種目の完了した記録（完了セットのあるもの）を古い順に。
-    func exerciseStats(exerciseId: UUID) throws -> ExerciseStats {
+    /// その種目の完了した記録（完了セットのあるもの）を、日ごとにまとめて古い順に。
+    /// 同じ日に完了したセッションが複数あれば1日分に合算する（日付ナビ・グラフは日単位）。
+    func exerciseStats(exerciseId: UUID, calendar: Calendar = .current) throws -> ExerciseStats {
         let recordType = try fetchExercise(id: exerciseId)?.recordType ?? .weightReps
         let items = try context.fetch(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == exerciseId }))
-        // 同じセッションに同じ種目が複数あれば1日分にまとめる
-        var setsBySession: [UUID: [WorkoutSet]] = [:]
-        var sessions: [UUID: WorkoutSession] = [:]
+        var entries: [(date: Date, order: Int, sets: [WorkoutSet])] = []
         for item in items {
             guard let session = try fetchSession(id: item.sessionId), session.status == .completed else { continue }
-            let done = try fetchSets(of: item).filter(\.isCompleted)
+            let done = try fetchSets(of: item).filter(\.isCompleted).sorted { $0.order < $1.order }
             guard !done.isEmpty else { continue }
-            setsBySession[session.id, default: []].append(contentsOf: done)
-            sessions[session.id] = session
+            entries.append((Self.sortDate(of: session), item.order, done))
         }
-        let days = sessions.values
-            .map { ExerciseDayRecord(session: $0, sets: setsBySession[$0.id] ?? [], recordType: recordType) }
-            .sorted { $0.date < $1.date }
+        entries.sort { $0.date != $1.date ? $0.date < $1.date : $0.order < $1.order }
+        var days: [ExerciseDayRecord] = []
+        for entry in entries {
+            let day = calendar.startOfDay(for: entry.date)
+            if let last = days.last, last.day == day {
+                days[days.count - 1] = ExerciseDayRecord(day: day, sets: last.sets + entry.sets, recordType: recordType)
+            } else {
+                days.append(ExerciseDayRecord(day: day, sets: entry.sets, recordType: recordType))
+            }
+        }
         return ExerciseStats(days: days)
     }
 
@@ -72,7 +89,18 @@ extension WorkoutStore {
         return performReverting({ hide(exercise) }, revert: { exercise.isHidden = old })
     }
 
+    /// 「データを移行する」の対象範囲。移行先にもとからある記録も数える（事前に見せるため）。
+    func migrationPreview(from source: Exercise, to target: Exercise) throws -> MigrationPreview {
+        let sourceId = source.id, targetId = target.id
+        let moving = try context.fetch(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == sourceId }))
+        let existing = try context.fetchCount(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == targetId }))
+        var unfinished = 0
+        for item in moving where try fetchSession(id: item.sessionId)?.status != .completed { unfinished += 1 }
+        return MigrationPreview(movingItems: moving.count, movingUnfinished: unfinished, targetExisting: existing)
+    }
+
     /// 記録を別の種目へ付け替えて保存する（S10「データを移行する」）。付け替えた件数を返し、失敗したら nil。
+    /// 移した記録は移行先の記録と区別できなくなるため、逆向きに移しても元には戻らない（移行先の記録まで移る）。
     func migrateRecordsAndSave(from source: Exercise, to target: Exercise) -> Int? {
         guard source.id != target.id else { return nil }
         let sourceId = source.id, targetId = target.id
@@ -94,16 +122,45 @@ extension WorkoutStore {
         return performReverting({ item.restSec = max(0, seconds) }, revert: { item.restSec = old })
     }
 
-    /// 種目を交換して保存する（セットはそのまま残し、休憩時間は新しい種目の初期値にする）。
+    /// 種目を交換したときに今のセットがどうなるか（S11。確認の文面と処理を決める）。
+    enum ReplaceEffect: Equatable {
+        /// 入力前の空のセットだけ。確認せずに交換する。
+        case untouched
+        /// 同じ記録タイプ。入力済みのセットはそのまま新しい種目の記録になる（確認する）。
+        case keepsSets(count: Int)
+        /// 記録タイプが違う。入力済みの値と完了は消し、セット数だけ残す（確認する）。
+        case clearsSets(count: Int)
+    }
+
+    func replaceEffect(_ item: WorkoutExercise, with exercise: Exercise) throws -> ReplaceEffect {
+        let sets = try fetchSets(of: item)
+        if Self.isUntouched(sets) { return .untouched }
+        let current = try fetchExercise(id: item.exerciseId)?.recordType
+        return current == exercise.recordType ? .keepsSets(count: sets.count) : .clearsSets(count: sets.count)
+    }
+
+    /// 種目を交換して保存する。休憩時間は新しい種目の初期値にする。
+    /// 記録タイプが違えば、セットの値と完了を消す（重さ／回数を時間／kcal に転用しない）。
     func replaceExerciseAndSave(_ item: WorkoutExercise, with exercise: Exercise) -> Bool {
         guard item.exerciseId != exercise.id else { return true }
+        guard let sets = try? fetchSets(of: item) else { return false }
+        let current = try? fetchExercise(id: item.exerciseId)?.recordType
+        let clears = current != exercise.recordType
         let oldExercise = item.exerciseId, oldRest = item.restSec
+        let snapshots = sets.map { ($0, SetSnapshot($0)) }
         return performReverting({
             item.exerciseId = exercise.id
             item.restSec = exercise.defaultRestSec
+            if clears {
+                for set in sets {
+                    set.weightKg = 0; set.reps = 0; set.durationSec = 0; set.kcal = 0
+                    set.setCompleted(false)
+                }
+            }
         }, revert: {
             item.exerciseId = oldExercise
             item.restSec = oldRest
+            for (set, snapshot) in snapshots { snapshot.apply(to: set) }
         })
     }
 

@@ -227,11 +227,17 @@ struct WorkoutStore {
     /// 取得済みの子（セット）と兄弟（同じセッションの種目）を使って削除する。取得はしない。
     func deleteExercise(_ workoutExercise: WorkoutExercise, sets: [WorkoutSet], siblings: [WorkoutExercise]) throws {
         let itemId = workoutExercise.id
+        let group = workoutExercise.supersetGroupId
         let remaining = siblings.sorted { $0.order < $1.order }.filter { $0.id != itemId }
         sets.forEach(context.delete)
         context.delete(workoutExercise)
         for (index, item) in remaining.enumerated() {
             item.order = index
+        }
+        // スーパーセットの組が1件だけになったら、その組も解く（S11）
+        if let group {
+            let members = remaining.filter { $0.supersetGroupId == group }
+            if members.count == 1 { members[0].supersetGroupId = nil }
         }
     }
 

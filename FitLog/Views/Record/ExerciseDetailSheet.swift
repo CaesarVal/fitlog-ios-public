@@ -274,7 +274,7 @@ private struct ExerciseRecordsTab: View {
                     .disabled(index == 0)
                     .accessibilityLabel("前の記録")
                 Spacer()
-                Text(HistoryText.dateTime(day.date))
+                Text(HistoryText.date(day.date))
                     .font(.subheadline.bold().monospacedDigit())
                     .foregroundStyle(Theme.text)
                 Spacer()
@@ -378,6 +378,8 @@ private struct MigrateRecordsSheet: View {
     @Query(sort: \Exercise.sortOrder) private var exercises: [Exercise]
     @State private var search = ""
     @State private var target: Exercise?
+    /// 選んだ移行先への対象範囲（確認の前に数える）。
+    @State private var preview: MigrationPreview?
 
     private var candidates: [Exercise] {
         MenuFilter.apply(exercises, search: search, category: nil, favoritesOnly: false)
@@ -387,7 +389,7 @@ private struct MigrateRecordsSheet: View {
     var body: some View {
         NavigationStack {
             List(candidates) { exercise in
-                Button { target = exercise } label: {
+                Button { choose(exercise) } label: {
                     HStack {
                         Text(exercise.category.tagCharacter)
                             .font(.caption.bold())
@@ -406,10 +408,11 @@ private struct MigrateRecordsSheet: View {
             }
             .confirmationDialog(
                 "\(source.name)の記録を\(target?.name ?? "")へ移しますか？",
-                isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
+                isPresented: Binding(get: { target != nil && preview != nil },
+                                     set: { if !$0 { target = nil; preview = nil } }),
                 titleVisibility: .visible
             ) {
-                Button("移行する", role: .destructive) {
+                Button("移行する（元に戻せません）", role: .destructive) {
                     guard let target else { return }
                     if WorkoutStore(context: modelContext).migrateRecordsAndSave(from: source, to: target) != nil {
                         dismiss()
@@ -420,9 +423,42 @@ private struct MigrateRecordsSheet: View {
                 }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                Text("これまでの記録（予定・実施中を含む）が移行先の種目の記録になります。元に戻すには、もう一度移行してください。")
+                if let target, let preview {
+                    Text(MigrationText.message(preview, source: source.name, target: target.name))
+                }
+            }
+            .alert("移す記録がありません", isPresented: Binding(get: { preview?.movingItems == 0 },
+                                                         set: { if !$0 { target = nil; preview = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("\(source.name)の記録はまだありません。")
             }
         }
+    }
+
+    /// 移行先を選んだら、対象範囲を数えてから確認を出す。
+    private func choose(_ exercise: Exercise) {
+        do {
+            preview = try WorkoutStore(context: modelContext).migrationPreview(from: source, to: exercise)
+            target = exercise
+        } catch {
+            onError("記録を数えられませんでした。もう一度お試しください。")
+        }
+    }
+}
+
+/// 「データを移行する」の確認文（対象範囲と、移行先にもとからある記録への影響を先に伝える）。
+enum MigrationText {
+    static func message(_ preview: MigrationPreview, source: String, target: String) -> String {
+        var lines = ["\(source)の記録\(preview.movingItems)件を\(target)の記録にします。"]
+        if preview.movingUnfinished > 0 {
+            lines.append("このうち\(preview.movingUnfinished)件は予定・実施中の記録です。")
+        }
+        if preview.targetExisting > 0 {
+            lines.append("\(target)にもとからある記録\(preview.targetExisting)件はそのまま残り、移した記録と区別できなくなります。")
+        }
+        lines.append("あとで\(target)から\(source)へ移し直すと、\(target)の記録がすべて移るため、この操作は元に戻せません。")
+        return lines.joined(separator: "\n")
     }
 }
 

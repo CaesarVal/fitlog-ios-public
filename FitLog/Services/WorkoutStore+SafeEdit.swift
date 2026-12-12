@@ -38,6 +38,7 @@ extension WorkoutStore {
               let siblings = try? fetchExercises(sessionId: workoutExercise.sessionId) else { return false }
         let snapshot = ExerciseSnapshot(workoutExercise, sets: sets)
         let orders = Dictionary(uniqueKeysWithValues: siblings.map { ($0.id, $0.order) })
+        let groups = Dictionary(uniqueKeysWithValues: siblings.map { ($0.id, $0.supersetGroupId) })
         do {
             try deleteExercise(workoutExercise, sets: sets, siblings: siblings)
         } catch {
@@ -46,6 +47,7 @@ extension WorkoutStore {
         guard save() else {
             for item in siblings where item.id != workoutExercise.id {
                 if let order = orders[item.id] { item.order = order }
+                if let group = groups[item.id] { item.supersetGroupId = group }
             }
             snapshot.restore(into: context)
             return false
@@ -106,6 +108,16 @@ struct SetSnapshot {
         kcal = set.kcal
         isCompleted = set.isCompleted
         completedAt = set.completedAt
+    }
+
+    /// 同じセットへ値を書き戻す（失敗したときの取り消し用）。
+    func apply(to set: WorkoutSet) {
+        set.weightKg = weightKg
+        set.reps = reps
+        set.durationSec = durationSec
+        set.kcal = kcal
+        set.isCompleted = isCompleted
+        set.completedAt = completedAt
     }
 
     func make(workoutExerciseId: UUID) -> WorkoutSet {

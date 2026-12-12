@@ -132,17 +132,13 @@ private struct ReplaceExercisePicker: View {
     @Query(sort: \Exercise.sortOrder) private var exercises: [Exercise]
     @State private var search = ""
     @State private var saveFailed = false
+    /// 入力済みのセットがあるときの確認（交換先と、セットへの影響）。
+    @State private var pending: (exercise: Exercise, effect: WorkoutStore.ReplaceEffect)?
 
     var body: some View {
         List(MenuFilter.apply(exercises, search: search, category: nil, favoritesOnly: false)
             .filter { $0.id != item.exerciseId }) { exercise in
-            Button {
-                if WorkoutStore(context: modelContext).replaceExerciseAndSave(item, with: exercise) {
-                    onDone()
-                } else {
-                    saveFailed = true
-                }
-            } label: {
+            Button { choose(exercise) } label: {
                 HStack {
                     Text(exercise.category.tagCharacter)
                         .font(.caption.bold())
@@ -157,10 +153,53 @@ private struct ReplaceExercisePicker: View {
         }
         .searchable(text: $search, prompt: "メニューを検索")
         .navigationTitle("メニュー交換")
+        .confirmationDialog(
+            "\(pending?.exercise.name ?? "")に交換しますか？",
+            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("交換する", role: .destructive) {
+                if let target = pending?.exercise { replace(with: target) }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            if let pending { Text(ReplaceText.message(pending.effect, to: pending.exercise.name)) }
+        }
         .alert("保存できませんでした", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("もう一度お試しください。")
+        }
+    }
+
+    /// 入力前の空のセットだけなら、そのまま交換する。入力済み・完了済みのセットがあれば確認する。
+    private func choose(_ exercise: Exercise) {
+        guard let effect = try? WorkoutStore(context: modelContext).replaceEffect(item, with: exercise) else {
+            saveFailed = true
+            return
+        }
+        if effect == .untouched { replace(with: exercise) } else { pending = (exercise, effect) }
+    }
+
+    private func replace(with exercise: Exercise) {
+        if WorkoutStore(context: modelContext).replaceExerciseAndSave(item, with: exercise) {
+            onDone()
+        } else {
+            saveFailed = true
+        }
+    }
+}
+
+/// メニュー交換の確認文（今のセットがどうなるか）。
+enum ReplaceText {
+    static func message(_ effect: WorkoutStore.ReplaceEffect, to name: String) -> String {
+        switch effect {
+        case .untouched:
+            return ""
+        case .keepsSets(let count):
+            return "入力済みのセット\(count)件（完了済みを含む）は、そのまま\(name)の記録になります。"
+        case .clearsSets(let count):
+            return "\(name)は記録の形が違うため、入力済みのセット\(count)件の値と完了を消します（セットの数は残します）。"
         }
     }
 }

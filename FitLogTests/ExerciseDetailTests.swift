@@ -174,43 +174,233 @@ final class ExerciseDetailTests: XCTestCase {
 
     // MARK: - 休憩タイマー通知
 
+    /// 許可の返事を、テストが決めたときまで待たせられる通知センター。
+    @MainActor
     private final class FakeCenter: NotificationScheduling {
         var authorized = true
+        var holdAuthorization = false
         var added: [UNNotificationRequest] = []
-        var removed: [[String]] = []
-        func requestAuthorization() async -> Bool { authorized }
-        func add(_ request: UNNotificationRequest) async throws { added.append(request) }
-        func removePending(identifiers: [String]) { removed.append(identifiers) }
+        var removed: [String] = []
+        private var waiting: [CheckedContinuation<Bool, Never>] = []
+        var waitingCount: Int { waiting.count }
+
+        nonisolated func requestAuthorization() async -> Bool { await authorize() }
+        private func authorize() async -> Bool {
+            guard holdAuthorization else { return authorized }
+            return await withCheckedContinuation { waiting.append($0) }
+        }
+        /// 待たせている許可の返事を、古い順に1件返す。
+        func answerNext(_ granted: Bool) { waiting.removeFirst().resume(returning: granted) }
+        nonisolated func add(_ request: UNNotificationRequest) async throws { await record(request) }
+        private func record(_ request: UNNotificationRequest) { added.append(request) }
+        nonisolated func removePending(identifiers: [String]) {
+            MainActor.assumeIsolated { removed.append(contentsOf: identifiers) }
+        }
+        /// 取り除かれずに残っている予約。
+        var pendingIds: [String] { added.map(\.identifier).filter { !removed.contains($0) } }
     }
 
-    /// 休憩の秒数後に1件だけ予約する。予約の前に前の予約を取り消す。
+    /// 待たせた処理が許可待ちに入るまで進める。
+    @MainActor
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { await Task.yield() }
+    }
+
+    /// 終了時刻に1件だけ予約する。文面と識別子。
+    @MainActor
     func testRestNotificationSchedules() async {
         let center = FakeCenter()
-        let notifier = RestNotifier(center: center)
-        let ok = await notifier.schedule(seconds: 90, exerciseName: "プレスダウン", enabled: true)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let notifier = RestNotifier(center: center, now: { start })
+        let ok = await notifier.schedule(until: start.addingTimeInterval(90), exerciseName: "プレスダウン", enabled: true)
         XCTAssertTrue(ok)
-        XCTAssertEqual(center.removed, [[RestNotifier.identifier]])
         XCTAssertEqual(center.added.count, 1)
         let request = center.added[0]
-        XCTAssertEqual(request.identifier, RestNotifier.identifier)
+        XCTAssertTrue(request.identifier.hasPrefix(RestNotifier.identifierPrefix))
         XCTAssertEqual((request.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval, 90)
         XCTAssertEqual(request.content.title, "休憩終了")
         XCTAssertEqual(request.content.body, "プレスダウンの次のセットを始めましょう。")
+        notifier.cancel()
+        XCTAssertTrue(center.pendingIds.isEmpty)
     }
 
-    /// 設定オフ・0秒・許可なしでは予約しない（前の予約は取り消す）。
+    /// 許可を待った時間を差し引いて、終了時刻に合わせる。待つ間に終了時刻を過ぎたら出さない。
+    @MainActor
+    func testRestNotificationSubtractsAuthorizationWait() async {
+        let center = FakeCenter()
+        center.holdAuthorization = true
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var clock = start
+        let notifier = RestNotifier(center: center, now: { clock })
+
+        let task = Task { await notifier.schedule(until: start.addingTimeInterval(90), exerciseName: nil, enabled: true) }
+        await waitUntil { center.waitingCount == 1 }
+        clock = start.addingTimeInterval(30)          // 許可の画面で30秒待った
+        center.answerNext(true)
+        let ok = await task.value
+        XCTAssertTrue(ok)
+        XCTAssertEqual((center.added.last?.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval, 60)
+
+        let late = Task { await notifier.schedule(until: clock.addingTimeInterval(10), exerciseName: nil, enabled: true) }
+        await waitUntil { center.waitingCount == 1 }
+        clock = clock.addingTimeInterval(20)          // 待つ間に終了時刻を過ぎた
+        center.answerNext(true)
+        let lateOk = await late.value
+        XCTAssertFalse(lateOk)
+        XCTAssertEqual(center.added.count, 1)
+    }
+
+    /// 許可を待つ間に取り消したら、あとで許可が返っても予約しない。
+    @MainActor
+    func testCancelDuringAuthorizationDropsStaleSchedule() async {
+        let center = FakeCenter()
+        center.holdAuthorization = true
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let notifier = RestNotifier(center: center, now: { start })
+        let task = Task { await notifier.schedule(until: start.addingTimeInterval(60), exerciseName: nil, enabled: true) }
+        await waitUntil { center.waitingCount == 1 }
+        notifier.cancel()
+        center.answerNext(true)
+        let ok = await task.value
+        XCTAssertFalse(ok)
+        XCTAssertTrue(center.added.isEmpty)
+    }
+
+    /// 新しい休憩を始めたら、前の休憩の予約処理があとから終わっても登録しない（新しい予約だけが残る）。
+    @MainActor
+    func testNewRestSupersedesOlderSchedule() async {
+        let center = FakeCenter()
+        center.holdAuthorization = true
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let notifier = RestNotifier(center: center, now: { start })
+        let old = Task { await notifier.schedule(until: start.addingTimeInterval(60), exerciseName: "A", enabled: true) }
+        await waitUntil { center.waitingCount == 1 }
+        let new = Task { await notifier.schedule(until: start.addingTimeInterval(120), exerciseName: "B", enabled: true) }
+        await waitUntil { center.waitingCount == 2 }
+        center.answerNext(true)   // 古い方の許可が先に返る
+        center.answerNext(true)
+        let oldOk = await old.value
+        let newOk = await new.value
+        XCTAssertFalse(oldOk)
+        XCTAssertTrue(newOk)
+        XCTAssertEqual(center.pendingIds.count, 1)
+        XCTAssertEqual(center.added.first { center.pendingIds.contains($0.identifier) }?.content.body,
+                       "Bの次のセットを始めましょう。")
+    }
+
+    /// 設定オフ・0秒・許可なしでは予約しない。
+    @MainActor
     func testRestNotificationSkips() async {
         let center = FakeCenter()
-        let notifier = RestNotifier(center: center)
-        let off = await notifier.schedule(seconds: 60, exerciseName: nil, enabled: false)
-        let zero = await notifier.schedule(seconds: 0, exerciseName: nil, enabled: true)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let notifier = RestNotifier(center: center, now: { start })
+        let off = await notifier.schedule(until: start.addingTimeInterval(60), exerciseName: nil, enabled: false)
+        let zero = await notifier.schedule(until: start, exerciseName: nil, enabled: true)
+        let none = await notifier.schedule(until: nil, exerciseName: nil, enabled: true)
         center.authorized = false
-        let denied = await notifier.schedule(seconds: 60, exerciseName: nil, enabled: true)
-        XCTAssertFalse(off); XCTAssertFalse(zero); XCTAssertFalse(denied)
+        let denied = await notifier.schedule(until: start.addingTimeInterval(60), exerciseName: nil, enabled: true)
+        XCTAssertFalse(off); XCTAssertFalse(zero); XCTAssertFalse(none); XCTAssertFalse(denied)
         XCTAssertTrue(center.added.isEmpty)
-        XCTAssertEqual(center.removed.count, 3)
-        notifier.cancel()
-        XCTAssertEqual(center.removed.count, 4)
+    }
+
+    // MARK: - レビュー対応（334683a）
+
+    /// 同じ日に完了したセッションが2つあれば、1日分に合算する。
+    func testExerciseStatsMergesSameDaySessions() throws {
+        let press = exercise("プレスダウン")
+        try record(press, on: day(9), [(35, 15, true)])
+        try record(press, on: day(9).addingTimeInterval(3 * 3600), [(40, 10, true)])
+        try record(press, on: day(10), [(30, 12, true)])
+        let stats = try store.exerciseStats(exerciseId: press.id, calendar: calendar)
+        XCTAssertEqual(stats.days.count, 2)
+        XCTAssertEqual(stats.days[0].sets.map(\.weightKg), [35, 40])
+        XCTAssertEqual(stats.days[0].volumeKg, 35 * 15 + 40 * 10)
+        XCTAssertEqual(stats.days[0].maxSetVolume, 525)
+        XCTAssertEqual(HistoryText.date(stats.days[0].date, calendar: calendar), "2026.12.09")
+    }
+
+    /// 移行の前に、移す件数・予定や実施中の件数・移行先にもとからある件数を数える。
+    /// 逆向きに移すと移行先の記録まで移る（だから「元に戻せる」とは案内しない）。
+    func testMigrationPreviewAndIrreversibility() throws {
+        let a = exercise("A"), b = exercise("B")
+        try record(a, on: day(5), [(30, 12, true)])
+        try record(a, on: day(12), [(30, 12, false)], status: .planned)
+        try record(b, on: day(7), [(40, 10, true)])
+        XCTAssertEqual(try store.migrationPreview(from: a, to: b),
+                       MigrationPreview(movingItems: 2, movingUnfinished: 1, targetExisting: 1))
+        XCTAssertEqual(store.migrateRecordsAndSave(from: a, to: b), 2)
+        XCTAssertEqual(store.migrateRecordsAndSave(from: b, to: a), 3)   // B にもとからあった記録まで移る
+        let message = MigrationText.message(MigrationPreview(movingItems: 2, movingUnfinished: 1, targetExisting: 1),
+                                            source: "A", target: "B")
+        XCTAssertTrue(message.contains("元に戻せません"))
+        XCTAssertTrue(message.contains("もとからある記録1件"))
+        XCTAssertTrue(message.contains("予定・実施中の記録"))
+        XCTAssertFalse(message.contains("元に戻すには"))
+    }
+
+    /// メニュー交換：空のセットだけなら確認なし、同じ記録タイプは入力を引き継ぎ、違う記録タイプは値と完了を消す。
+    func testReplaceEffectAndRecordTypeChange() throws {
+        let press = exercise("プレスダウン", rest: 60)
+        let curl = exercise("カール", rest: 120)
+        let bike = Exercise(catalogId: "X", name: "バイク", category: .cardio, tool: .machine,
+                            partDetail: "", recordType: .timeKcal, mets: 6)
+        context.insert(bike)
+        let blank = try record(press, on: day(12), [(0, 0, false)], status: .planned)
+        XCTAssertEqual(try store.replaceEffect(blank, with: bike), .untouched)
+
+        let item = try record(press, on: day(12), [(35, 15, true), (40, 8, false)], status: .inProgress)
+        XCTAssertEqual(try store.replaceEffect(item, with: curl), .keepsSets(count: 2))
+        XCTAssertEqual(try store.replaceEffect(item, with: bike), .clearsSets(count: 2))
+
+        XCTAssertTrue(store.replaceExerciseAndSave(item, with: bike))
+        let sets = try store.fetchSets(of: item)
+        XCTAssertEqual(sets.count, 2)
+        XCTAssertTrue(sets.allSatisfy { $0.weightKg == 0 && $0.reps == 0 && !$0.isCompleted && $0.completedAt == nil })
+        XCTAssertTrue(ReplaceText.message(.clearsSets(count: 2), to: "バイク").contains("消します"))
+        XCTAssertTrue(ReplaceText.message(.keepsSets(count: 2), to: "カール").contains("そのまま"))
+    }
+
+    /// 記録タイプの違う交換で保存に失敗したら、種目もセットの値も元に戻す。
+    func testReplaceSaveFailureRestoresSets() throws {
+        let press = exercise("プレスダウン", rest: 60)
+        let bike = Exercise(catalogId: "X", name: "バイク", category: .cardio, tool: .machine,
+                            partDetail: "", recordType: .timeKcal, mets: 6)
+        context.insert(bike)
+        let item = try record(press, on: day(12), [(35, 15, true)], status: .inProgress)
+        var failing = store!
+        var calls = 0
+        failing.saveHandler = {
+            calls += 1
+            if calls == 2 { throw CocoaError(.fileWriteUnknown) }
+            try self.context.save()
+        }
+        XCTAssertFalse(failing.replaceExerciseAndSave(item, with: bike))
+        XCTAssertEqual(item.exerciseId, press.id)
+        let set = try store.fetchSets(of: item)[0]
+        XCTAssertEqual(set.weightKg, 35)
+        XCTAssertEqual(set.reps, 15)
+        XCTAssertTrue(set.isCompleted)
+    }
+
+    /// 2種目のスーパーセットから片方を削除したら、残りの組も解く。3種目なら残りの2種目は組のまま。
+    func testDeletingSupersetMemberDissolvesPair() throws {
+        let a = exercise("A"), b = exercise("B"), c = exercise("C")
+        let session = store.makeSession(on: day(12))
+        let ia = try store.addExercise(a, to: session)
+        let ib = try store.addExercise(b, to: session)
+        store.save()
+        XCTAssertTrue(store.addSupersetAndSave(ia, with: ib))
+        XCTAssertTrue(store.deleteExerciseAndSave(ib))
+        XCTAssertNil(ia.supersetGroupId)
+
+        let ic = try store.addExercise(c, to: session)
+        let id = try store.addExercise(b, to: session)
+        store.save()
+        XCTAssertTrue(store.addSupersetAndSave(ia, with: ic))
+        XCTAssertTrue(store.addSupersetAndSave(id, with: ic))
+        XCTAssertTrue(store.deleteExerciseAndSave(id))
+        XCTAssertNotNil(ia.supersetGroupId)
+        XCTAssertEqual(ia.supersetGroupId, ic.supersetGroupId)
     }
 
     /// 通知の設定（S23）。設定がなければオン。
