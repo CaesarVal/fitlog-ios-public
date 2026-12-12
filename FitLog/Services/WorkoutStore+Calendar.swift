@@ -205,31 +205,71 @@ enum CalendarDotLayout {
     static var areaHeight: CGFloat { height(rows: rows(BodyPart.allCases).count) }
 }
 
-/// S14 の画面の状態（見ている月・部位フィルタ・今日）。
-/// 日付が変わったときは「今日」だけを更新し、見ている月とフィルタはそのまま残す。
-struct CalendarViewState: Equatable {
-    var month: Date
-    var part: BodyPart?
-    /// 今日の0時（強調表示に使う）。
-    private(set) var today: Date
+/// 暦の上の年月（時刻を持たない）。タイムゾーンが変わっても「2026年12月」のまま。
+struct YearMonth: Equatable, Hashable {
+    let year: Int
+    /// 1〜12。
+    let month: Int
 
-    init(now: Date = Date(), calendar: Calendar = .current) {
-        month = CalendarText.monthStart(of: now, calendar: calendar)
-        part = nil
-        today = calendar.startOfDay(for: now)
+    init(year: Int, month: Int) {
+        // 13月→翌年1月、0月→前年12月のように正規化する
+        let index = year * 12 + (month - 1)
+        self.year = Int((Double(index) / 12).rounded(.down))
+        self.month = index - self.year * 12 + 1
     }
 
-    /// 日付が変わったかを確かめ、変わっていれば今日を更新して true。
+    /// date がその暦で属する年月。
+    init(_ date: Date, calendar: Calendar = .current) {
+        let c = calendar.dateComponents([.year, .month], from: date)
+        self.init(year: c.year ?? 1970, month: c.month ?? 1)
+    }
+
+    /// value か月ずらした年月（年をまたぐ）。
+    func shifted(by value: Int) -> YearMonth { YearMonth(year: year, month: month + value) }
+
+    /// その暦（現地のタイムゾーン）での1日0時。月の範囲と表示はこれから作る。
+    func start(in calendar: Calendar = .current) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    /// 見出し（例: 2026年12月）。暦によらない。
+    var title: String { "\(year)年\(month)月" }
+}
+
+/// S14 の画面の状態（見ている年月・部位フィルタ・今日）。
+/// 見ている月と今日は「暦の上の年月日」で持つので、タイムゾーンが変わっても前月へずれない。
+/// 月の範囲・カレンダーのマス・今日の強調は、そのときの現地の暦で作り直す。
+/// 日付が変わったときは今日だけを更新し、見ている年月とフィルタはそのまま残す。
+struct CalendarViewState: Equatable {
+    var month: YearMonth
+    var part: BodyPart?
+    /// 今日（年・月・日）。強調表示に使う。
+    private(set) var today: DateComponents
+
+    init(now: Date = Date(), calendar: Calendar = .current) {
+        month = YearMonth(now, calendar: calendar)
+        part = nil
+        today = Self.day(of: now, calendar: calendar)
+    }
+
+    /// 見ている月の1日0時（現地の暦で）。記録の集計とマスに使う。
+    func monthStart(in calendar: Calendar = .current) -> Date { month.start(in: calendar) }
+
+    /// 今日を現地の暦で確かめ直し、変わっていれば更新して true（日付・タイムゾーンが変わったとき）。
     @discardableResult
     mutating func refreshToday(now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        let day = calendar.startOfDay(for: now)
+        let day = Self.day(of: now, calendar: calendar)
         guard day != today else { return false }
         today = day
         return true
     }
 
+    /// day がその暦で今日か。
     func isToday(_ day: Date, calendar: Calendar = .current) -> Bool {
-        calendar.isDate(day, inSameDayAs: today)
+        Self.day(of: day, calendar: calendar) == today
+    }
+
+    private static func day(of date: Date, calendar: Calendar) -> DateComponents {
+        calendar.dateComponents([.year, .month, .day], from: date)
     }
 }
-

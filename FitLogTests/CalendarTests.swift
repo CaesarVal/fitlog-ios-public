@@ -209,15 +209,85 @@ final class CalendarTests: XCTestCase {
     func testDayChangeKeepsMonthAndFilter() {
         var state = CalendarViewState(now: at(2026, 12, 31, 23, 59), calendar: calendar)
         XCTAssertTrue(state.isToday(at(2026, 12, 31, 8), calendar: calendar))
-        state.month = CalendarText.shift(state.month, by: -2, calendar: calendar)   // 10月を見ている
+        state.month = state.month.shifted(by: -2)   // 10月を見ている
         state.part = .chest
 
         XCTAssertFalse(state.refreshToday(now: at(2026, 12, 31, 23, 59), calendar: calendar))
         XCTAssertTrue(state.refreshToday(now: at(2027, 1, 1, 0, 1), calendar: calendar))
-        XCTAssertEqual(CalendarText.monthTitle(state.month, calendar: calendar), "2026年10月")
+        XCTAssertEqual(state.month.title, "2026年10月")
         XCTAssertEqual(state.part, .chest)
         XCTAssertTrue(state.isToday(at(2027, 1, 1, 12), calendar: calendar))
         XCTAssertFalse(state.isToday(at(2026, 12, 31, 12), calendar: calendar))
+    }
+
+    // MARK: - レビュー対応（bb6b7ff）タイムゾーンの変更
+
+    private func calendar(_ identifier: String) -> Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: identifier)!
+        return cal
+    }
+
+    private func date(_ cal: Calendar, _ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date {
+        cal.date(from: DateComponents(year: y, month: m, day: d, hour: h))!
+    }
+
+    /// 東京で12月を見ていて、ロサンゼルスへ移っても12月のまま。月の範囲・マス・記録はロサンゼルスの12月で作り直す。
+    func testTimeZoneChangeTokyoToLosAngeles() throws {
+        let tokyo = calendar("Asia/Tokyo"), la = calendar("America/Los_Angeles")
+        var state = CalendarViewState(now: date(tokyo, 2026, 12, 1, 0), calendar: tokyo)   // 東京の12月1日0時
+        state.part = .chest
+        XCTAssertEqual(state.month.title, "2026年12月")
+        XCTAssertEqual(YearMonth(state.month.start(in: tokyo), calendar: la).title, "2026年11月")   // 以前の持ち方ではずれていた
+
+        // ロサンゼルスで同じ瞬間は11月30日。今日は更新するが、見ている年月とフィルタは12月・胸のまま
+        XCTAssertTrue(state.refreshToday(now: date(tokyo, 2026, 12, 1, 0), calendar: la))
+        XCTAssertEqual(state.month.title, "2026年12月")
+        XCTAssertEqual(state.part, .chest)
+        XCTAssertTrue(state.isToday(date(la, 2026, 11, 30), calendar: la))
+
+        let start = state.monthStart(in: la)
+        XCTAssertEqual(la.dateComponents([.year, .month, .day, .hour], from: start),
+                       DateComponents(year: 2026, month: 12, day: 1, hour: 0))
+        XCTAssertEqual(CalendarText.gridDays(of: start, calendar: la).compactMap { $0 }.count, 31)
+
+        // ロサンゼルスの12月1日朝の記録は12月に入り、11月30日夜の記録は入らない
+        let bench = exercise("ベンチプレス", .chest)
+        try session(at: date(la, 2026, 12, 1, 8), [(bench, [(40, 10, true)])])
+        try session(at: date(la, 2026, 11, 30, 20), [(bench, [(40, 10, true)])])
+        let month = try store.calendarMonth(containing: start, part: state.part, calendar: la)
+        XCTAssertEqual(month.days.map { la.component(.day, from: $0.day) }, [1])
+        XCTAssertEqual(month.summary.days, 1)
+    }
+
+    /// 逆方向（ロサンゼルス→東京）でも見ている年月はずれない。
+    func testTimeZoneChangeLosAngelesToTokyo() {
+        let tokyo = calendar("Asia/Tokyo"), la = calendar("America/Los_Angeles")
+        var state = CalendarViewState(now: date(la, 2026, 11, 30, 23), calendar: la)   // LA の11月30日23時（東京では12月1日）
+        state.month = state.month.shifted(by: -1)                                    // 10月を見ている
+        state.part = .legs
+        XCTAssertTrue(state.refreshToday(now: date(la, 2026, 11, 30, 23), calendar: tokyo))
+        XCTAssertEqual(state.month.title, "2026年10月")
+        XCTAssertEqual(state.part, .legs)
+        XCTAssertTrue(state.isToday(date(tokyo, 2026, 12, 1), calendar: tokyo))
+        XCTAssertEqual(tokyo.dateComponents([.month, .day, .hour], from: state.monthStart(in: tokyo)),
+                       DateComponents(month: 10, day: 1, hour: 0))
+    }
+
+    /// 年またぎ：1月を見ていてタイムゾーンが変わっても1月のまま。前後の月への移動も年をまたぐ。
+    func testTimeZoneChangeAcrossYear() {
+        let tokyo = calendar("Asia/Tokyo"), la = calendar("America/Los_Angeles")
+        var state = CalendarViewState(now: date(tokyo, 2027, 1, 1, 0), calendar: tokyo)   // 東京の2027年1月1日0時（LA は2026年12月31日）
+        XCTAssertEqual(state.month.title, "2027年1月")
+        state.refreshToday(now: date(tokyo, 2027, 1, 1, 0), calendar: la)
+        XCTAssertEqual(state.month.title, "2027年1月")
+        XCTAssertEqual(la.dateComponents([.year, .month, .day], from: state.monthStart(in: la)),
+                       DateComponents(year: 2027, month: 1, day: 1))
+        XCTAssertTrue(state.isToday(date(la, 2026, 12, 31), calendar: la))
+        XCTAssertEqual(state.month.shifted(by: -1).title, "2026年12月")
+        XCTAssertEqual(state.month.shifted(by: 12).title, "2028年1月")
+        XCTAssertEqual(YearMonth(year: 2026, month: 0).title, "2025年12月")
+        XCTAssertEqual(YearMonth(year: 2026, month: 13).title, "2027年1月")
     }
 }
 

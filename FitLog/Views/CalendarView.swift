@@ -60,6 +60,11 @@ struct CalendarView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             dayMayHaveChanged()
         }
+        // タイムゾーンが変わったとき：見ている年月とフィルタはそのまま、新しい現地の暦で月の範囲・今日・データを作り直す
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange).receive(on: RunLoop.main)) { _ in
+            NSTimeZone.resetSystemTimeZone()   // Calendar.current が新しいタイムゾーンを使うように
+            dayMayHaveChanged()
+        }
         .alert("記録を読み込めませんでした", isPresented: Binding(
             get: { fabRetry != nil }, set: { if !$0 { fabRetry = nil } })) {
             Button("再試行") {
@@ -75,16 +80,16 @@ struct CalendarView: View {
 
     private var monthHeader: some View {
         HStack {
-            Button { state.month = CalendarText.shift(state.month, by: -1) } label: {
+            Button { state.month = state.month.shifted(by: -1) } label: {
                 Image(systemName: "chevron.left").foregroundStyle(Theme.primary)
             }
             .accessibilityLabel("前の月")
             Spacer()
-            Text(CalendarText.monthTitle(state.month))
+            Text(state.month.title)
                 .font(.headline)
                 .foregroundStyle(Theme.text)
             Spacer()
-            Button { state.month = CalendarText.shift(state.month, by: 1) } label: {
+            Button { state.month = state.month.shifted(by: 1) } label: {
                 Image(systemName: "chevron.right").foregroundStyle(Theme.primary)
             }
             .accessibilityLabel("次の月")
@@ -153,7 +158,7 @@ struct CalendarView: View {
                     .font(.caption.bold())
                     .foregroundStyle(index == 0 ? .red : index == 6 ? .blue : Theme.subtext)
             }
-            ForEach(Array(CalendarText.gridDays(of: state.month).enumerated()), id: \.offset) { _, day in
+            ForEach(Array(CalendarText.gridDays(of: state.monthStart()).enumerated()), id: \.offset) { _, day in
                 if let day {
                     let isToday = state.isToday(day)
                     let parts = dots[calendar.startOfDay(for: day)] ?? []
@@ -254,7 +259,8 @@ struct CalendarView: View {
 
     // MARK: - 読み込み・FAB
 
-    /// 日付が変わっていれば今日を更新して読み直す（見ている月とフィルタはそのまま）。
+    /// 日付・タイムゾーンが変わっていれば今日を更新して読み直す（見ている年月とフィルタはそのまま。
+    /// 月の範囲とマスは、その時点の現地の暦で作り直す）。
     private func dayMayHaveChanged() {
         state.refreshToday()
         reload()
@@ -262,7 +268,7 @@ struct CalendarView: View {
 
     private func reload() {
         do {
-            data = try WorkoutStore(context: modelContext).calendarMonth(containing: state.month, part: state.part)
+            data = try WorkoutStore(context: modelContext).calendarMonth(containing: state.monthStart(), part: state.part)
             loadFailed = false
         } catch {
             data = nil
