@@ -62,62 +62,89 @@ extension WorkoutStore {
 
     /// お気に入りを切り替えて保存する。失敗したら元に戻して false。
     func toggleFavoriteAndSave(_ exercise: Exercise) -> Bool {
-        performIsolated { exercise.isFavorite.toggle() }
+        let old = exercise.isFavorite
+        return performReverting({ exercise.isFavorite = !old }, revert: { exercise.isFavorite = old })
     }
 
     /// メニューリストから非表示にして保存する（過去の記録はそのまま残す。SPEC.md §5）。
     func hideAndSave(_ exercise: Exercise) -> Bool {
-        performIsolated { hide(exercise) }
+        let old = exercise.isHidden
+        return performReverting({ hide(exercise) }, revert: { exercise.isHidden = old })
     }
 
     /// 記録を別の種目へ付け替えて保存する（S10「データを移行する」）。付け替えた件数を返し、失敗したら nil。
     func migrateRecordsAndSave(from source: Exercise, to target: Exercise) -> Int? {
         guard source.id != target.id else { return nil }
         let sourceId = source.id, targetId = target.id
-        var moved = 0
-        let ok = performIsolated {
-            let items = try context.fetch(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == sourceId }))
-            for item in items { item.exerciseId = targetId }
-            moved = items.count
-        }
-        return ok ? moved : nil
+        var moved: [WorkoutExercise] = []
+        let ok = performReverting({
+            moved = try context.fetch(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == sourceId }))
+            for item in moved { item.exerciseId = targetId }
+        }, revert: {
+            for item in moved { item.exerciseId = sourceId }
+        })
+        return ok ? moved.count : nil
     }
 
     // MARK: - S11 種目メニュー
 
     /// 休憩時間を変えて保存する。
     func setRestAndSave(_ item: WorkoutExercise, seconds: Int) -> Bool {
-        performIsolated { item.restSec = max(0, seconds) }
+        let old = item.restSec
+        return performReverting({ item.restSec = max(0, seconds) }, revert: { item.restSec = old })
     }
 
     /// 種目を交換して保存する（セットはそのまま残し、休憩時間は新しい種目の初期値にする）。
     func replaceExerciseAndSave(_ item: WorkoutExercise, with exercise: Exercise) -> Bool {
         guard item.exerciseId != exercise.id else { return true }
-        return performIsolated {
+        let oldExercise = item.exerciseId, oldRest = item.restSec
+        return performReverting({
             item.exerciseId = exercise.id
             item.restSec = exercise.defaultRestSec
-        }
+        }, revert: {
+            item.exerciseId = oldExercise
+            item.restSec = oldRest
+        })
     }
 
     /// 同じセッションの別の種目とスーパーセットにして保存する。相手がすでにスーパーセットなら、その組に加わる。
     func addSupersetAndSave(_ item: WorkoutExercise, with partner: WorkoutExercise) -> Bool {
         guard item.id != partner.id, item.sessionId == partner.sessionId else { return false }
-        return performIsolated {
+        let before = try? groupSnapshot(sessionId: item.sessionId)
+        return performReverting({
             let group = partner.supersetGroupId ?? item.supersetGroupId ?? UUID()
             let old = item.supersetGroupId
             item.supersetGroupId = group
             partner.supersetGroupId = group
             if let old, old != group { try dissolveIfAlone(group: old, sessionId: item.sessionId) }
-        }
+        }, revert: { restore(before) })
     }
 
     /// スーパーセットから外して保存する。組に1件しか残らなければ、その組も解く。
     func removeSupersetAndSave(_ item: WorkoutExercise) -> Bool {
         guard let group = item.supersetGroupId else { return true }
-        return performIsolated {
+        let before = try? groupSnapshot(sessionId: item.sessionId)
+        return performReverting({
             item.supersetGroupId = nil
             try dissolveIfAlone(group: group, sessionId: item.sessionId)
-        }
+        }, revert: { restore(before) })
+    }
+
+    /// 同じトレーニングの種目ごとのスーパーセットの組（失敗したときに戻すため）。
+    private func groupSnapshot(sessionId: UUID) throws -> [(WorkoutExercise, UUID?)] {
+        try fetchExercises(sessionId: sessionId).map { ($0, $0.supersetGroupId) }
+    }
+
+    private func restore(_ snapshot: [(WorkoutExercise, UUID?)]?) {
+        snapshot?.forEach { $0.0.supersetGroupId = $0.1 }
+    }
+
+    /// performIsolated に加え、失敗したら値を自分で元に戻す
+    /// （保存済みのオブジェクトの値の変更は、rollback だけでは戻らないことがあるため）。
+    private func performReverting(_ change: () throws -> Void, revert: () -> Void) -> Bool {
+        if performIsolated(change) { return true }
+        revert()
+        return false
     }
 
     private func dissolveIfAlone(group: UUID, sessionId: UUID) throws {
