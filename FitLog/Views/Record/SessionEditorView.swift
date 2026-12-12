@@ -223,6 +223,9 @@ private struct WorkoutExerciseBlock: View {
     @Query private var sets: [WorkoutSet]
     @Query private var masters: [Exercise]
     @State private var confirmDelete = false
+    @State private var showRecent = false
+    /// 前回メモ（例: 26.11.18（水）／高さ19）。メモ欄が空のときに欄内に出す。
+    @State private var previousMemo: String?
 
     init(item: WorkoutExercise, onDelete: @escaping () -> Void, onCompleteSet: @escaping () -> Void,
          onSaveFailed: @escaping (String) -> Void) {
@@ -250,13 +253,12 @@ private struct WorkoutExerciseBlock: View {
                 Spacer()
             }
             HStack(spacing: 8) {
-                TextField("メモを入力", text: $item.memo)
+                TextField(previousMemo ?? "メモを入力", text: $item.memo)
                     .padding(10)
                     .background(Theme.background, in: RoundedRectangle(cornerRadius: 10))
-                // S12 最近の記録（段階5で実装）
-                Button("最近の記録") {}
+                Button("最近の記録") { showRecent = true }
                     .font(.caption.bold())
-                    .disabled(true)
+                    .tint(Theme.primary)
             }
             SetTable(sets: sets, recordType: recordType, onCompleteSet: onCompleteSet)
             HStack(spacing: 12) {
@@ -290,6 +292,20 @@ private struct WorkoutExerciseBlock: View {
             Button("削除する", role: .destructive, action: onDelete)
             Button("キャンセル", role: .cancel) {}
         }
+        .sheet(isPresented: $showRecent) {
+            RecentRecordSheet(item: item, exerciseName: exercise?.name ?? "種目")
+                .presentationDetents([.medium, .large])
+        }
+        .onAppear(perform: loadPreviousMemo)
+    }
+
+    /// 前回メモを読む（欄内の案内なので、読めなければ出さない）。
+    private func loadPreviousMemo() {
+        guard let memo = try? store.previousMemo(exerciseId: item.exerciseId, excluding: item.sessionId) else {
+            previousMemo = nil
+            return
+        }
+        previousMemo = "\(HistoryText.memoDate(memo.date))／\(memo.memo)"
     }
 
     private var header: some View {

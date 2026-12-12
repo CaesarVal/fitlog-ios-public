@@ -15,17 +15,13 @@ struct AddTrainingHubView: View {
                         .font(.headline)
                         .foregroundStyle(Theme.text)
                     HStack(spacing: 12) {
-                        // S05 履歴から読み込む（段階5で実装）
-                        Button {} label: {
+                        Button { navigator.push(.historySelect(day: day)) } label: {
                             Text("以前の履歴から選択")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .foregroundStyle(Theme.primary)
                                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.primary, lineWidth: 1.5))
                         }
-                        .disabled(true)
-                        .opacity(0.5)
-                        .accessibilityHint("段階5で使えるようになります")
 
                         Button { navigator.push(.menuSelect(day: day)) } label: {
                             Text("メニューから選択")

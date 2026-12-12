@@ -7,6 +7,8 @@ enum AppRoute: Hashable {
     case dailyRecords(day: Date)
     /// S04 種目追加ハブ（FAB「トレーニングを記録」）
     case addTraining(day: Date)
+    /// S05 履歴から読み込む
+    case historySelect(day: Date)
     /// S06 メニューから選択
     case menuSelect(day: Date)
     /// S08 トレーニング編集（予定）／S09 実施中。セッションの状態で出し分ける。
@@ -31,6 +33,8 @@ extension AppRoute {
             DailyRecordsView(initialDay: day)
         case .addTraining(let day):
             AddTrainingHubView(day: day)
+        case .historySelect(let day):
+            HistorySelectView(day: day)
         case .menuSelect(let day):
             MenuSelectView(day: day)
         case .workout(let sessionId):
@@ -113,7 +117,7 @@ extension AppRoute {
     /// 種目を選ぶ途中の画面（S04 とその先の選択画面）。
     var isPicker: Bool {
         switch self {
-        case .addTraining, .menuSelect: return true
+        case .addTraining, .historySelect, .menuSelect: return true
         default: return false
         }
     }
