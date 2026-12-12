@@ -134,7 +134,9 @@ final class HomeDashboardTests: XCTestCase {
         store.save()
 
         let rings = try store.restRings(today: day(12, 12), calendar: calendar)
-        XCTAssertEqual(rings.map(\.part), [.cardio, .legs])
+        // 保存済みの部位は保存した順番・表示に従う（非表示の胸は出ない）。
+        // 保存されていない部位は、設定画面（S21）が補うのと同じ初期値で後ろに並ぶ（同じ規則。c643500 レビュー対応）
+        XCTAssertEqual(rings.map(\.part), [.cardio, .legs, .back, .shoulder, .biceps, .triceps, .abs])
         XCTAssertEqual(rings[0].daysSince, 10)
         XCTAssertEqual(rings[0].progress, 1)            // 上限は満了
         XCTAssertEqual(rings[1].daysSince, 1)
