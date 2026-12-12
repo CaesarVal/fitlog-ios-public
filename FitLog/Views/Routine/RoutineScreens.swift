@@ -128,7 +128,7 @@ struct RoutineEditView: View {
         .navigationTitle("ルーティン編集")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: reload)
-        .onDisappear(perform: commit)
+        .onDisappear { commit() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { commit() }
         }
