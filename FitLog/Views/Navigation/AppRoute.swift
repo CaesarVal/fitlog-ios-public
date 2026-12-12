@@ -62,7 +62,7 @@ extension AppRoute {
         case .notificationSettings:
             PendingScreen(title: "通知設定", screenId: "S23", stage: "段階8")
         case .myPage:
-            PendingScreen(title: "マイページ", screenId: "S18", stage: "段階8")
+            MyPageView()
         case .routineSelect(let day):
             RoutineSelectView(day: day)
         case .routineCreate:
