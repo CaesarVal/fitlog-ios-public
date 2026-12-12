@@ -35,3 +35,24 @@ enum Calculations {
         return calendar.date(from: components) ?? date
     }
 }
+
+/// 数値の表示（小数の末尾の0は付けない）。
+/// 巨大な値・非有限値でも落ちないよう、整数への変換は使わずに文字列で整える。
+enum NumberText {
+    /// 小数第 fractionDigits 位までに四捨五入して表示する（例: 12345.67 → "12345.67"、40.0 → "40"、48.125 → "48.13"）。
+    /// 非有限値は "0"。
+    static func trimmed(_ value: Double, fractionDigits: Int) -> String {
+        guard value.isFinite else { return "0" }
+        let digits = max(0, min(fractionDigits, 6))
+        let scale = pow(10, Double(digits))
+        // 掛け算で桁あふれしない範囲だけ先に丸める（それより大きい値は小数部を持たない）
+        let rounded = abs(value) < 1e15 ? (value * scale).rounded() / scale : value.rounded()
+        var text = String(format: "%.\(digits)f", rounded)
+        if text.contains(".") {
+            while text.hasSuffix("0") { text.removeLast() }
+            if text.hasSuffix(".") { text.removeLast() }
+        }
+        return text == "-0" ? "0" : text
+    }
+}
+

@@ -137,8 +137,6 @@ extension Calculations {
 
     /// 重量の表示。整数なら小数点なし、それ以外は小数第1位まで（例: 52、52.5）。
     static func formatKg(_ value: Double) -> String {
-        let rounded = (value * 10).rounded() / 10
-        if rounded == rounded.rounded() { return String(Int(rounded)) }
-        return String(format: "%.1f", rounded)
+        NumberText.trimmed(value, fractionDigits: 1)
     }
 }

@@ -95,6 +95,8 @@ struct RoutineEditView: View {
     @State private var errorMessage: String?
     /// 名前の保存に失敗した（読み直しで入力中の名前を上書きしない）。
     @State private var nameUnsaved = false
+    /// 戻る前の保存に失敗した（もう一度保存して戻るか、編集を続けるかを選ぶ）。
+    @State private var leaveFailed = false
     @FocusState private var nameFocused: Bool
 
     private var store: WorkoutStore { WorkoutStore(context: modelContext) }
@@ -127,8 +129,25 @@ struct RoutineEditView: View {
         .background(Theme.background)
         .navigationTitle("ルーティン編集")
         .navigationBarTitleDisplayMode(.inline)
+        // 戻る前に保存を確かめる（標準の戻るボタンとスワイプでは、保存の失敗を受け止められないため）
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: leave) {
+                    Label("戻る", systemImage: "chevron.backward")
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+        }
         .onAppear(perform: reload)
+        // タブの切り替えなど、戻る以外で画面が隠れたときも保存する。失敗したら入力中の名前を画面の外に残す
         .onDisappear { commit() }
+        .alert("保存できませんでした", isPresented: $leaveFailed) {
+            Button("もう一度保存して戻る", action: leave)
+            Button("編集を続ける", role: .cancel) {}
+        } message: {
+            Text("入力はそのままです。保存できるまで、この画面に留まります。")
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { commit() }
         }
@@ -188,7 +207,13 @@ struct RoutineEditView: View {
                 return
             }
             routine = found
-            if !nameFocused && !nameUnsaved { name = found.name }
+            if let draft = RoutineNameDrafts.draft(for: routineId) {
+                // 前に保存できなかった名前があれば、それを入力欄に戻して再試行できるようにする
+                name = draft
+                nameUnsaved = true
+            } else if !nameFocused && !nameUnsaved {
+                name = found.name
+            }
             entries = try store.routineEntries(routineId: routineId)
             loadFailed = false
         } catch {
@@ -208,10 +233,12 @@ struct RoutineEditView: View {
         }
         guard store.renameRoutineAndSave(routine, to: name) else {
             nameUnsaved = true
+            RoutineNameDrafts.keep(name, for: routineId)
             errorMessage = "ルーティン名を保存できませんでした。入力はそのままです。もう一度お試しください。"
             return false
         }
         nameUnsaved = false
+        RoutineNameDrafts.clear(for: routineId)
         return true
     }
 
@@ -222,11 +249,24 @@ struct RoutineEditView: View {
         if WorkoutStore.routineName(name) == nil { name = routine.name }
         guard store.saveRoutineEdits(routine, name: name) else {
             nameUnsaved = routine.name != WorkoutStore.routineName(name)
+            if nameUnsaved { RoutineNameDrafts.keep(name, for: routineId) }
             errorMessage = "ルーティンを保存できませんでした。入力はそのままです。もう一度お試しください。"
             return false
         }
         nameUnsaved = false
+        RoutineNameDrafts.clear(for: routineId)
         return true
+    }
+
+    /// 戻る。保存できたときだけ戻り、失敗したらこの画面に留まって再試行できるようにする。
+    private func leave() {
+        nameFocused = false
+        guard commit() else {
+            errorMessage = nil
+            leaveFailed = true
+            return
+        }
+        navigator.pop()
     }
 
     /// 保存できたときだけ選択画面へ進む（保存に失敗したままでは進まず、再試行できるようにする）。
@@ -458,6 +498,17 @@ private struct DurationField: View {
             .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
             .frame(maxWidth: .infinity)
     }
+}
+
+/// 保存できなかったルーティン名（画面を閉じても残し、次に編集画面を開いたときに入力欄へ戻す）。
+/// 目標セットはルーティンへ反映済みで、アプリの保存領域（context）に未保存のまま残るので、ここでは名前だけを持つ。
+@MainActor
+enum RoutineNameDrafts {
+    private static var names: [UUID: String] = [:]
+
+    static func keep(_ name: String, for routineId: UUID) { names[routineId] = name }
+    static func draft(for routineId: UUID) -> String? { names[routineId] }
+    static func clear(for routineId: UUID) { names[routineId] = nil }
 }
 
 // MARK: - S07 ルーティンから選択

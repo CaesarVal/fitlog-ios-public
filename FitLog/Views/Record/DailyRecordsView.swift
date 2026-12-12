@@ -294,8 +294,6 @@ enum DailyText {
 
     /// 「1RM:11.25kg」。小数は第2位まで（9kg×10回 → 11.25）。
     static func oneRM(_ set: WorkoutSet) -> String {
-        let value = (set.estimated1RMKg * 100).rounded() / 100
-        let text = value == value.rounded() ? String(Int(value)) : String(format: "%g", value)
-        return "1RM:\(text)kg"
+        "1RM:\(NumberText.trimmed(set.estimated1RMKg, fractionDigits: 2))kg"
     }
 }

@@ -289,10 +289,7 @@ enum RoutineTargetInput {
 
     /// 表示用の文字列（整数ならそのまま、小数は2桁まで）。
     static func text(_ value: Double) -> String {
-        guard value.isFinite else { return "0" }
-        let rounded = (value * 100).rounded() / 100
-        if rounded == rounded.rounded() { return String(Int(rounded)) }
-        return String(format: "%g", rounded)
+        NumberText.trimmed(value, fractionDigits: 2)
     }
 
     private static func decimal(_ text: String, max: Double) -> Double? {

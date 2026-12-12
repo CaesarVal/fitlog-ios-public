@@ -482,9 +482,7 @@ enum MigrationText {
 enum ExerciseText {
     /// 重さの表示（例: 48.125 → 48.13、35 → 35）。
     static func kg(_ value: Double) -> String {
-        let rounded = (value * 100).rounded() / 100
-        if rounded == rounded.rounded() { return String(Int(rounded)) }
-        return String(format: rounded * 10 == (rounded * 10).rounded() ? "%.1f" : "%.2f", rounded)
+        NumberText.trimmed(value, fractionDigits: 2)
     }
 }
 

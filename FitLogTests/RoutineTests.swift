@@ -309,6 +309,39 @@ final class RoutineTests: XCTestCase {
         XCTAssertEqual(try store.routineItems(routineId: routine.id).first?.sets, [RoutineTargetSet(weightKg: 62.5, reps: 5)])
     }
 
+    // MARK: - レビュー対応（7d81629）
+
+    /// 数値の表示：既存データや履歴の巨大な有限値でも落ちず、12345.67 を丸めずに出す。
+    func testNumberTextHandlesLargeAndPreciseValues() {
+        XCTAssertEqual(RoutineTargetInput.text(12345.67), "12345.67")
+        XCTAssertEqual(RoutineTargetInput.text(99999), "99999")
+        XCTAssertEqual(RoutineTargetInput.text(55.5), "55.5")
+        XCTAssertEqual(RoutineTargetInput.text(1e20), "100000000000000000000")
+        XCTAssertFalse(RoutineTargetInput.text(.greatestFiniteMagnitude).isEmpty)
+        XCTAssertEqual(RoutineTargetInput.text(-0.0), "0")
+        XCTAssertEqual(RoutineTargetInput.text(.nan), "0")
+        XCTAssertEqual(NumberText.trimmed(48.125, fractionDigits: 2), "48.13")
+        XCTAssertEqual(NumberText.trimmed(52.46, fractionDigits: 1), "52.5")
+        XCTAssertEqual(NumberText.trimmed(1e300, fractionDigits: 1).count, 301)
+        // ほかの画面の表示も同じ書式で、巨大な値でも落ちない
+        XCTAssertEqual(ExerciseText.kg(48.125), "48.13")
+        XCTAssertFalse(ExerciseText.kg(1e30).isEmpty)
+        XCTAssertEqual(Calculations.formatKg(52.5), "52.5")
+        XCTAssertFalse(Calculations.formatKg(.greatestFiniteMagnitude).isEmpty)
+    }
+
+    /// 保存できなかったルーティン名は、画面を閉じても残り、次に開いたときに戻せる。保存できたら消す。
+    @MainActor
+    func testRoutineNameDraftsSurviveScreen() {
+        let id = UUID(), other = UUID()
+        XCTAssertNil(RoutineNameDrafts.draft(for: id))
+        RoutineNameDrafts.keep("胸の日", for: id)
+        XCTAssertEqual(RoutineNameDrafts.draft(for: id), "胸の日")
+        XCTAssertNil(RoutineNameDrafts.draft(for: other))
+        RoutineNameDrafts.clear(for: id)
+        XCTAssertNil(RoutineNameDrafts.draft(for: id))
+    }
+
     // MARK: - 画面の補助
 
     /// 種目を足し終えたら、作成・選択の画面を閉じて編集を開く（すでに編集の上なら戻るだけ）。
