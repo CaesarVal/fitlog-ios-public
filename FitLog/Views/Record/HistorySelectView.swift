@@ -3,8 +3,9 @@ import SwiftData
 
 /// S05 履歴から読み込む（SPEC.md §3 S05。S04「以前の履歴から選択」の先）。
 /// 完了したセッションを新しい順に並べ、展開して種目を選び、重量・回数ごと今日の記録へコピーする。
+/// ルーティン（S19/S20）から開いたときは、選んだ種目をそのときのセットを目標にしてルーティンへ足す。
 struct HistorySelectView: View {
-    let day: Date
+    let destination: PickDestination
     @Environment(\.modelContext) private var modelContext
     @Environment(AppNavigator.self) private var navigator
     @State private var sessions: [HistorySession] = []
@@ -178,10 +179,20 @@ struct HistorySelectView: View {
     private func load() {
         let byId = Dictionary(sessions.flatMap(\.items).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let picked = selection.compactMap { byId[$0] }
-        guard let session = WorkoutStore(context: modelContext).copyHistoryAndSave(picked, on: day) else {
-            saveFailed = true
-            return
+        let store = WorkoutStore(context: modelContext)
+        switch destination {
+        case .session(let day):
+            guard let session = store.copyHistoryAndSave(picked, on: day) else {
+                saveFailed = true
+                return
+            }
+            navigator.showWorkout(sessionId: session.id)
+        case .routine(let id):
+            guard store.addHistoryToRoutineAndSave(picked, routineId: id) else {
+                saveFailed = true
+                return
+            }
+            navigator.showRoutine(id: id)
         }
-        navigator.showWorkout(sessionId: session.id)
     }
 }

@@ -220,7 +220,7 @@ extension WorkoutStore {
 
     /// performIsolated に加え、失敗したら値を自分で元に戻す
     /// （保存済みのオブジェクトの値の変更は、rollback だけでは戻らないことがあるため）。
-    private func performReverting(_ change: () throws -> Void, revert: () -> Void) -> Bool {
+    func performReverting(_ change: () throws -> Void, revert: () -> Void) -> Bool {
         if performIsolated(change) { return true }
         revert()
         return false

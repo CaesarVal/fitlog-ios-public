@@ -22,6 +22,22 @@ enum AppRoute: Hashable {
     case notificationSettings
     /// S18 マイページ（ホームのプロフィールアイコン）
     case myPage
+    /// S07 ルーティンから選択（S04 から。選んだルーティンをその日の予定へ読み込む）
+    case routineSelect(day: Date)
+    /// S19 ルーティン作成（名前を入れてから種目を選ぶ）
+    case routineCreate
+    /// S20 ルーティン編集
+    case routineEdit(routineId: UUID)
+    /// S19/S20 からメニューを選んでルーティンへ足す（S06 と同じ画面）
+    case routineMenuSelect(routineId: UUID)
+    /// S19/S20 から履歴を選んでルーティンへ足す（S05 と同じ画面）
+    case routineHistorySelect(routineId: UUID)
+}
+
+/// 種目を選ぶ画面（S05/S06）の行き先。トレーニングの予定か、ルーティンか。
+enum PickDestination: Hashable {
+    case session(day: Date)
+    case routine(id: UUID)
 }
 
 extension AppRoute {
@@ -34,9 +50,9 @@ extension AppRoute {
         case .addTraining(let day):
             AddTrainingHubView(day: day)
         case .historySelect(let day):
-            HistorySelectView(day: day)
+            HistorySelectView(destination: .session(day: day))
         case .menuSelect(let day):
-            MenuSelectView(day: day)
+            MenuSelectView(destination: .session(day: day))
         case .workout(let sessionId):
             SessionEditorView(sessionId: sessionId)
         case .sessionDetail(let sessionId):
@@ -47,6 +63,16 @@ extension AppRoute {
             PendingScreen(title: "通知設定", screenId: "S23", stage: "段階8")
         case .myPage:
             PendingScreen(title: "マイページ", screenId: "S18", stage: "段階8")
+        case .routineSelect(let day):
+            RoutineSelectView(day: day)
+        case .routineCreate:
+            RoutineCreateView()
+        case .routineEdit(let routineId):
+            RoutineEditView(routineId: routineId)
+        case .routineMenuSelect(let routineId):
+            MenuSelectView(destination: .routine(id: routineId))
+        case .routineHistorySelect(let routineId):
+            HistorySelectView(destination: .routine(id: routineId))
         }
     }
 
@@ -107,6 +133,17 @@ final class AppNavigator {
         path.append(.sessionDetail(sessionId: sessionId))
     }
 
+    /// ルーティンに種目を足し終えたら、作成・選択の画面を閉じてルーティン編集（S20）を開く。
+    /// すでにその編集画面の上にいれば、そこへ戻るだけ。
+    func showRoutine(id: UUID) {
+        while let last = path.last, last.isRoutinePicker {
+            path.removeLast()
+        }
+        if path.last != .routineEdit(routineId: id) {
+            path.append(.routineEdit(routineId: id))
+        }
+    }
+
     /// 1つ前の画面へ戻る。
     func pop() {
         if !path.isEmpty { path.removeLast() }
@@ -117,7 +154,15 @@ extension AppRoute {
     /// 種目を選ぶ途中の画面（S04 とその先の選択画面）。
     var isPicker: Bool {
         switch self {
-        case .addTraining, .historySelect, .menuSelect: return true
+        case .addTraining, .historySelect, .menuSelect, .routineSelect: return true
+        default: return false
+        }
+    }
+
+    /// ルーティンを作る・種目を足す途中の画面（S19 とその先の選択画面）。
+    var isRoutinePicker: Bool {
+        switch self {
+        case .routineCreate, .routineMenuSelect, .routineHistorySelect: return true
         default: return false
         }
     }

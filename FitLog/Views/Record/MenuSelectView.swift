@@ -5,8 +5,9 @@ import UIKit
 /// S06 メニューから選択（SPEC.md §3 S06）。
 /// 検索・部位タブ・お気に入りで絞り込み、複数の種目にチェックを付けて「メニューを追加する」。
 /// 追加すると、その日の予定のセッションに選んだ順で入り、トレーニング編集（S08）へ進む。
+/// ルーティン（S19/S20）から開いたときは、選んだ種目をルーティンの末尾に足してルーティン編集へ戻る。
 struct MenuSelectView: View {
-    let day: Date
+    let destination: PickDestination
     @Environment(\.modelContext) private var modelContext
     @Environment(AppNavigator.self) private var navigator
     @Query(sort: \Exercise.sortOrder) private var exercises: [Exercise]
@@ -152,12 +153,21 @@ struct MenuSelectView: View {
         let chosen = selection.compactMap { byId[$0] }
         guard !chosen.isEmpty else { return }
         let store = WorkoutStore(context: modelContext)
-        guard let session = store.addExercisesAndSave(chosen, on: day) else {
-            // 追加しかけた種目だけを取り消し、選択は残して再試行できるようにする
-            saveFailed = true
-            return
+        switch destination {
+        case .session(let day):
+            guard let session = store.addExercisesAndSave(chosen, on: day) else {
+                // 追加しかけた種目だけを取り消し、選択は残して再試行できるようにする
+                saveFailed = true
+                return
+            }
+            navigator.showWorkout(sessionId: session.id)
+        case .routine(let id):
+            guard store.addExercisesToRoutineAndSave(chosen, routineId: id) else {
+                saveFailed = true
+                return
+            }
+            navigator.showRoutine(id: id)
         }
-        navigator.showWorkout(sessionId: session.id)
     }
 }
 

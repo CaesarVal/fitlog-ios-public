@@ -35,7 +35,8 @@ struct AddTrainingHubView: View {
                 .padding()
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
 
-                // S07 ルーティンから選択（段階7で実装）
+                // S07 ルーティンから選択
+                Button { navigator.push(.routineSelect(day: day)) } label: {
                 HStack {
                     Text("ルーティンから選択")
                         .font(.subheadline.bold())
@@ -49,8 +50,8 @@ struct AddTrainingHubView: View {
                 }
                 .padding()
                 .background(Theme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 20))
-                .opacity(0.5)
-                .accessibilityHint("段階7で使えるようになります")
+                }
+                .buttonStyle(.plain)
             }
             .padding()
         }
