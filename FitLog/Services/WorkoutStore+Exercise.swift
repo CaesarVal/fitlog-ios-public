@@ -132,23 +132,44 @@ extension WorkoutStore {
         case clearsSets(count: Int)
     }
 
+    /// 種目交換の影響を調べられなかった（今の種目のマスタがない）。
+    enum ReplaceError: Error, Equatable {
+        case missingMaster
+    }
+
+    /// 交換したときの影響。今の種目のマスタが見つからなければ throw する（記録タイプを推測しない）。
     func replaceEffect(_ item: WorkoutExercise, with exercise: Exercise) throws -> ReplaceEffect {
         let sets = try fetchSets(of: item)
         if Self.isUntouched(sets) { return .untouched }
-        let current = try fetchExercise(id: item.exerciseId)?.recordType
-        return current == exercise.recordType ? .keepsSets(count: sets.count) : .clearsSets(count: sets.count)
+        guard let current = try fetchExercise(id: item.exerciseId) else { throw ReplaceError.missingMaster }
+        return current.recordType == exercise.recordType ? .keepsSets(count: sets.count) : .clearsSets(count: sets.count)
+    }
+
+    /// 種目交換の結果。
+    enum ReplaceResult: Equatable {
+        case replaced
+        /// 確認したあとで状態が変わった・読み込めなかった・マスタがないため、何も変えずに中止した。
+        case aborted
+        /// 保存に失敗したので元に戻した。
+        case saveFailed
     }
 
     /// 種目を交換して保存する。休憩時間は新しい種目の初期値にする。
     /// 記録タイプが違えば、セットの値と完了を消す（重さ／回数を時間／kcal に転用しない）。
-    func replaceExerciseAndSave(_ item: WorkoutExercise, with exercise: Exercise) -> Bool {
-        guard item.exerciseId != exercise.id else { return true }
-        guard let sets = try? fetchSets(of: item) else { return false }
-        let current = try? fetchExercise(id: item.exerciseId)?.recordType
-        let clears = current != exercise.recordType
+    /// 交換の直前に影響を調べ直し、確認した影響（expected）と違う・調べられないときは何も変えずに中止する。
+    func replaceExerciseAndSave(_ item: WorkoutExercise, with exercise: Exercise, expected: ReplaceEffect) -> ReplaceResult {
+        guard item.exerciseId != exercise.id else { return .replaced }
+        guard let sets = try? fetchSets(of: item),
+              let effect = try? replaceEffect(item, with: exercise),
+              effect == expected else { return .aborted }
+        let clears: Bool
+        switch effect {
+        case .clearsSets: clears = true
+        case .untouched, .keepsSets: clears = false
+        }
         let oldExercise = item.exerciseId, oldRest = item.restSec
         let snapshots = sets.map { ($0, SetSnapshot($0)) }
-        return performReverting({
+        let ok = performReverting({
             item.exerciseId = exercise.id
             item.restSec = exercise.defaultRestSec
             if clears {
@@ -162,6 +183,7 @@ extension WorkoutStore {
             item.restSec = oldRest
             for (set, snapshot) in snapshots { snapshot.apply(to: set) }
         })
+        return ok ? .replaced : .saveFailed
     }
 
     /// 同じセッションの別の種目とスーパーセットにして保存する。相手がすでにスーパーセットなら、その組に加わる。

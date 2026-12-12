@@ -132,6 +132,8 @@ private struct ReplaceExercisePicker: View {
     @Query(sort: \Exercise.sortOrder) private var exercises: [Exercise]
     @State private var search = ""
     @State private var saveFailed = false
+    /// 種目の情報を読めない・確認したあとで状態が変わったため、交換しなかった。
+    @State private var aborted = false
     /// 入力済みのセットがあるときの確認（交換先と、セットへの影響）。
     @State private var pending: (exercise: Exercise, effect: WorkoutStore.ReplaceEffect)?
 
@@ -159,7 +161,7 @@ private struct ReplaceExercisePicker: View {
             titleVisibility: .visible
         ) {
             Button("交換する", role: .destructive) {
-                if let target = pending?.exercise { replace(with: target) }
+                if let pending { replace(with: pending.exercise, expected: pending.effect) }
             }
             Button("キャンセル", role: .cancel) {}
         } message: {
@@ -170,22 +172,28 @@ private struct ReplaceExercisePicker: View {
         } message: {
             Text("もう一度お試しください。")
         }
+        .alert("交換しませんでした", isPresented: $aborted) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("種目の情報を読み込めなかったか、確認したあとで記録が変わりました。入力はそのままです。もう一度お試しください。")
+        }
     }
 
     /// 入力前の空のセットだけなら、そのまま交換する。入力済み・完了済みのセットがあれば確認する。
     private func choose(_ exercise: Exercise) {
         guard let effect = try? WorkoutStore(context: modelContext).replaceEffect(item, with: exercise) else {
-            saveFailed = true
+            aborted = true
             return
         }
-        if effect == .untouched { replace(with: exercise) } else { pending = (exercise, effect) }
+        if effect == .untouched { replace(with: exercise, expected: .untouched) } else { pending = (exercise, effect) }
     }
 
-    private func replace(with exercise: Exercise) {
-        if WorkoutStore(context: modelContext).replaceExerciseAndSave(item, with: exercise) {
-            onDone()
-        } else {
-            saveFailed = true
+    /// 確認した影響のとおりのときだけ交換する（違えば何も変えずに知らせる）。
+    private func replace(with exercise: Exercise, expected: WorkoutStore.ReplaceEffect) {
+        switch WorkoutStore(context: modelContext).replaceExerciseAndSave(item, with: exercise, expected: expected) {
+        case .replaced: onDone()
+        case .aborted: aborted = true
+        case .saveFailed: saveFailed = true
         }
     }
 }

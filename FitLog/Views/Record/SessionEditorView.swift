@@ -11,8 +11,8 @@ struct SessionEditorView: View {
     @Query private var sessions: [WorkoutSession]
     @Query(sort: \WorkoutExercise.order) private var allItems: [WorkoutExercise]
     @State private var restTimer = RestTimer()
-    /// 休憩通知（世代番号を持つので、画面の作り直しで失わないよう State に置く）。
-    @State private var notifier = RestNotifier()
+    /// 休憩通知（アプリで1つ。画面を閉じて開き直しても、前の予約を取り消せる）。
+    private var notifier: RestNotifier { RestNotifier.shared }
     @State private var confirmDeleteAll = false
     @State private var saveError: String?
     @State private var otherActiveId: UUID?

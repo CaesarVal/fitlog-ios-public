@@ -122,7 +122,7 @@ final class ExerciseDetailTests: XCTestCase {
         let item = try record(press, on: day(12), [(35, 15, false)], status: .planned)
         XCTAssertTrue(store.setRestAndSave(item, seconds: 90))
         XCTAssertEqual(item.restSec, 90)
-        XCTAssertTrue(store.replaceExerciseAndSave(item, with: curl))
+        XCTAssertEqual(store.replaceExerciseAndSave(item, with: curl, expected: .keepsSets(count: 1)), .replaced)
         XCTAssertEqual(item.exerciseId, curl.id)
         XCTAssertEqual(item.restSec, 120)
         XCTAssertEqual(try store.fetchSets(of: item).map(\.weightKg), [35])
@@ -198,6 +198,8 @@ final class ExerciseDetailTests: XCTestCase {
         }
         /// 取り除かれずに残っている予約。
         var pendingIds: [String] { added.map(\.identifier).filter { !removed.contains($0) } }
+        nonisolated func pendingIdentifiers() async -> [String] { await currentPending() }
+        private func currentPending() -> [String] { pendingIds }
     }
 
     /// 待たせた処理が許可待ちに入るまで進める。
@@ -352,7 +354,7 @@ final class ExerciseDetailTests: XCTestCase {
         XCTAssertEqual(try store.replaceEffect(item, with: curl), .keepsSets(count: 2))
         XCTAssertEqual(try store.replaceEffect(item, with: bike), .clearsSets(count: 2))
 
-        XCTAssertTrue(store.replaceExerciseAndSave(item, with: bike))
+        XCTAssertEqual(store.replaceExerciseAndSave(item, with: bike, expected: .clearsSets(count: 2)), .replaced)
         let sets = try store.fetchSets(of: item)
         XCTAssertEqual(sets.count, 2)
         XCTAssertTrue(sets.allSatisfy { $0.weightKg == 0 && $0.reps == 0 && !$0.isCompleted && $0.completedAt == nil })
@@ -374,7 +376,7 @@ final class ExerciseDetailTests: XCTestCase {
             if calls == 2 { throw CocoaError(.fileWriteUnknown) }
             try self.context.save()
         }
-        XCTAssertFalse(failing.replaceExerciseAndSave(item, with: bike))
+        XCTAssertEqual(failing.replaceExerciseAndSave(item, with: bike, expected: .clearsSets(count: 1)), .saveFailed)
         XCTAssertEqual(item.exerciseId, press.id)
         let set = try store.fetchSets(of: item)[0]
         XCTAssertEqual(set.weightKg, 35)
@@ -401,6 +403,92 @@ final class ExerciseDetailTests: XCTestCase {
         XCTAssertTrue(store.deleteExerciseAndSave(id))
         XCTAssertNotNil(ia.supersetGroupId)
         XCTAssertEqual(ia.supersetGroupId, ic.supersetGroupId)
+    }
+
+    // MARK: - レビュー対応（eb9282c）
+
+    /// 今の種目のマスタがなければ、影響を推測せずに throw し、交換もしない（入力は消えない）。
+    func testReplaceAbortsWhenMasterMissing() throws {
+        let press = exercise("プレスダウン")
+        let bike = Exercise(catalogId: "X", name: "バイク", category: .cardio, tool: .machine,
+                            partDetail: "", recordType: .timeKcal, mets: 6)
+        context.insert(bike)
+        let item = try record(press, on: day(12), [(35, 15, true)], status: .inProgress)
+        context.delete(press)
+        store.save()
+        XCTAssertThrowsError(try store.replaceEffect(item, with: bike)) { error in
+            XCTAssertEqual(error as? WorkoutStore.ReplaceError, .missingMaster)
+        }
+        XCTAssertEqual(store.replaceExerciseAndSave(item, with: bike, expected: .keepsSets(count: 1)), .aborted)
+        let set = try store.fetchSets(of: item)[0]
+        XCTAssertEqual(set.weightKg, 35)
+        XCTAssertTrue(set.isCompleted)
+        XCTAssertNotEqual(item.exerciseId, bike.id)
+    }
+
+    /// 確認したあとで記録が変わった（影響が確認時と違う）なら、何も変えずに中止する。
+    func testReplaceAbortsWhenEffectChangedAfterConfirmation() throws {
+        let press = exercise("プレスダウン", rest: 60)
+        let curl = exercise("カール", rest: 120)
+        let bike = Exercise(catalogId: "X", name: "バイク", category: .cardio, tool: .machine,
+                            partDetail: "", recordType: .timeKcal, mets: 6)
+        context.insert(bike)
+        let item = try record(press, on: day(12), [(0, 0, false)], status: .inProgress)
+        // 空のセットだけと判断したあとで入力された
+        let set = try store.fetchSets(of: item)[0]
+        set.weightKg = 40; set.reps = 8
+        XCTAssertEqual(store.replaceExerciseAndSave(item, with: bike, expected: .untouched), .aborted)
+        XCTAssertEqual(set.weightKg, 40)
+        XCTAssertEqual(item.exerciseId, press.id)
+        XCTAssertEqual(item.restSec, 60)
+        // セット数が変わった
+        XCTAssertTrue(store.addSetAndSave(to: item))
+        XCTAssertEqual(store.replaceExerciseAndSave(item, with: curl, expected: .keepsSets(count: 1)), .aborted)
+        XCTAssertEqual(item.exerciseId, press.id)
+        XCTAssertEqual(store.replaceExerciseAndSave(item, with: curl, expected: .keepsSets(count: 2)), .replaced)
+    }
+
+    /// 移す記録が0件なら「移す記録がありません」だけ、1件以上なら確認だけ（同時には出さない）。
+    func testMigrationPromptIsExclusive() throws {
+        let a = exercise("A"), b = exercise("B")
+        try record(b, on: day(7), [(40, 10, true)])
+        let empty = try store.migrationPreview(from: a, to: b)
+        XCTAssertEqual(empty.movingItems, 0)
+        XCTAssertEqual(MigrationText.prompt(for: empty), .nothingToMove)
+        try record(a, on: day(8), [(30, 12, true)])
+        XCTAssertEqual(MigrationText.prompt(for: try store.migrationPreview(from: a, to: b)), .confirm)
+    }
+
+    /// 編集画面を閉じて開き直した（別のインスタンス・以前の起動）あとでも、残っている休憩通知を取り消せる。
+    @MainActor
+    func testCancelRemovesScheduleFromEarlierInstance() async {
+        let center = FakeCenter()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let first = RestNotifier(center: center, now: { start })
+        let scheduled = await first.schedule(until: start.addingTimeInterval(60), exerciseName: nil, enabled: true)
+        XCTAssertTrue(scheduled)
+        XCTAssertEqual(center.pendingIds.count, 1)
+
+        let reopened = RestNotifier(center: center, now: { start })   // 開き直した画面・次の起動
+        reopened.cancel()
+        await reopened.sweepTask?.value
+        XCTAssertTrue(center.pendingIds.isEmpty)
+    }
+
+    /// 別のインスタンスの予約と識別子が重ならず、新しい休憩を始めると前の予約は残らない。
+    @MainActor
+    func testIdentifiersDoNotCollideAcrossInstances() async {
+        let center = FakeCenter()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let first = RestNotifier(center: center, now: { start })
+        let second = RestNotifier(center: center, now: { start })
+        _ = await first.schedule(until: start.addingTimeInterval(60), exerciseName: "A", enabled: true)
+        _ = await second.schedule(until: start.addingTimeInterval(90), exerciseName: "B", enabled: true)
+        XCTAssertEqual(Set(center.added.map(\.identifier)).count, 2)
+        XCTAssertEqual(center.pendingIds.count, 1)
+        XCTAssertEqual(center.added.first { center.pendingIds.contains($0.identifier) }?.content.body,
+                       "Bの次のセットを始めましょう。")
+        XCTAssertTrue(RestNotifier.shared === RestNotifier.shared)
     }
 
     /// 通知の設定（S23）。設定がなければオン。

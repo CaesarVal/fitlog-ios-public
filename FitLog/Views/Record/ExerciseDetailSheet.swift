@@ -377,9 +377,10 @@ private struct MigrateRecordsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \Exercise.sortOrder) private var exercises: [Exercise]
     @State private var search = ""
-    @State private var target: Exercise?
-    /// 選んだ移行先への対象範囲（確認の前に数える）。
-    @State private var preview: MigrationPreview?
+    /// 確認ダイアログに出す移行先と対象範囲（移す記録が1件以上のときだけ）。
+    @State private var confirming: (target: Exercise, preview: MigrationPreview)?
+    /// 移す記録が0件だったとき（確認ダイアログとは同時に出さない）。
+    @State private var nothingToMove = false
 
     private var candidates: [Exercise] {
         MenuFilter.apply(exercises, search: search, category: nil, favoritesOnly: false)
@@ -407,13 +408,12 @@ private struct MigrateRecordsSheet: View {
                 }
             }
             .confirmationDialog(
-                "\(source.name)の記録を\(target?.name ?? "")へ移しますか？",
-                isPresented: Binding(get: { target != nil && preview != nil },
-                                     set: { if !$0 { target = nil; preview = nil } }),
+                "\(source.name)の記録を\(confirming?.target.name ?? "")へ移しますか？",
+                isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                 titleVisibility: .visible
             ) {
                 Button("移行する（元に戻せません）", role: .destructive) {
-                    guard let target else { return }
+                    guard let target = confirming?.target else { return }
                     if WorkoutStore(context: modelContext).migrateRecordsAndSave(from: source, to: target) != nil {
                         dismiss()
                         onDone()
@@ -423,12 +423,11 @@ private struct MigrateRecordsSheet: View {
                 }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                if let target, let preview {
-                    Text(MigrationText.message(preview, source: source.name, target: target.name))
+                if let confirming {
+                    Text(MigrationText.message(confirming.preview, source: source.name, target: confirming.target.name))
                 }
             }
-            .alert("移す記録がありません", isPresented: Binding(get: { preview?.movingItems == 0 },
-                                                         set: { if !$0 { target = nil; preview = nil } })) {
+            .alert("移す記録がありません", isPresented: $nothingToMove) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("\(source.name)の記録はまだありません。")
@@ -439,8 +438,15 @@ private struct MigrateRecordsSheet: View {
     /// 移行先を選んだら、対象範囲を数えてから確認を出す。
     private func choose(_ exercise: Exercise) {
         do {
-            preview = try WorkoutStore(context: modelContext).migrationPreview(from: source, to: exercise)
-            target = exercise
+            let preview = try WorkoutStore(context: modelContext).migrationPreview(from: source, to: exercise)
+            switch MigrationText.prompt(for: preview) {
+            case .confirm:
+                nothingToMove = false
+                confirming = (exercise, preview)
+            case .nothingToMove:
+                confirming = nil
+                nothingToMove = true
+            }
         } catch {
             onError("記録を数えられませんでした。もう一度お試しください。")
         }
@@ -449,6 +455,16 @@ private struct MigrateRecordsSheet: View {
 
 /// 「データを移行する」の確認文（対象範囲と、移行先にもとからある記録への影響を先に伝える）。
 enum MigrationText {
+    /// 移行先を選んだあとに出すもの。確認ダイアログと「移す記録がありません」はどちらか一方だけ。
+    enum Prompt: Equatable {
+        case confirm
+        case nothingToMove
+    }
+
+    static func prompt(for preview: MigrationPreview) -> Prompt {
+        preview.movingItems > 0 ? .confirm : .nothingToMove
+    }
+
     static func message(_ preview: MigrationPreview, source: String, target: String) -> String {
         var lines = ["\(source)の記録\(preview.movingItems)件を\(target)の記録にします。"]
         if preview.movingUnfinished > 0 {
