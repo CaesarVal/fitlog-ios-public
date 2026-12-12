@@ -182,4 +182,42 @@ final class CalendarTests: XCTestCase {
         XCTAssertEqual(CalendarText.duration(minutes: 40), "40 m")
         XCTAssertEqual(CalendarText.duration(minutes: 0), "0 m")
     }
+
+    // MARK: - レビュー対応（bdc42c6）
+
+    /// 部位ドットは1行に最大5つで折り返し、全10部位でも2行。1行の幅は最も狭いマスに収まり、並び順は変えない。
+    func testDotLayoutFitsNarrowCell() {
+        let all = BodyPart.allCases
+        let rows = CalendarDotLayout.rows(all)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.allSatisfy { $0.count <= CalendarDotLayout.perRow })
+        XCTAssertEqual(rows.flatMap { $0 }, all)
+        let widest = rows.map { CalendarDotLayout.rowWidth(count: $0.count) }.max() ?? 0
+        XCTAssertLessThanOrEqual(widest, CalendarDotLayout.narrowestCellWidth)
+        XCTAssertLessThan(widest, 68)   // 以前の1行並び（10部位で約68pt）より狭い
+        XCTAssertEqual(CalendarDotLayout.areaHeight, CalendarDotLayout.height(rows: 2))
+        XCTAssertLessThanOrEqual(CalendarDotLayout.areaHeight, 12)   // マス（48pt）の日付の下に収まる
+
+        XCTAssertTrue(CalendarDotLayout.rows([]).isEmpty)
+        XCTAssertEqual(CalendarDotLayout.rows(Array(all.prefix(6))).map(\.count), [5, 1])
+        XCTAssertEqual(CalendarDotLayout.rows([.chest, .legs]), [[.chest, .legs]])
+        XCTAssertEqual(CalendarDotLayout.rowWidth(count: 0), 0)
+        XCTAssertEqual(CalendarDotLayout.rowWidth(count: 1), CalendarDotLayout.dotSize)
+    }
+
+    /// 前面のまま日付が変わったら、今日だけを更新する。見ている月（過去の月）と部位フィルタはそのまま。
+    func testDayChangeKeepsMonthAndFilter() {
+        var state = CalendarViewState(now: at(2026, 12, 31, 23, 59), calendar: calendar)
+        XCTAssertTrue(state.isToday(at(2026, 12, 31, 8), calendar: calendar))
+        state.month = CalendarText.shift(state.month, by: -2, calendar: calendar)   // 10月を見ている
+        state.part = .chest
+
+        XCTAssertFalse(state.refreshToday(now: at(2026, 12, 31, 23, 59), calendar: calendar))
+        XCTAssertTrue(state.refreshToday(now: at(2027, 1, 1, 0, 1), calendar: calendar))
+        XCTAssertEqual(CalendarText.monthTitle(state.month, calendar: calendar), "2026年10月")
+        XCTAssertEqual(state.part, .chest)
+        XCTAssertTrue(state.isToday(at(2027, 1, 1, 12), calendar: calendar))
+        XCTAssertFalse(state.isToday(at(2026, 12, 31, 12), calendar: calendar))
+    }
 }
+

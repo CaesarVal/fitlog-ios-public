@@ -175,3 +175,61 @@ enum CalendarText {
         }
     }
 }
+
+/// カレンダーのマスに並べる部位ドット（SPEC.md §3 S14）。
+/// 1行に最大5つまで並べて折り返すので、10部位でも2行に収まり、狭い端末でもその日のマスの中に入る
+/// （隣の日と重ならず、ドットの数と色を日ごとに見分けられる）。
+enum CalendarDotLayout {
+    static let perRow = 5
+    static let dotSize: CGFloat = 4
+    static let spacing: CGFloat = 1.5
+    /// 最も狭い想定の1マスの幅（幅320ptの端末で、画面と枠の余白・列の間を除いた7列の1つ分）。
+    static let narrowestCellWidth: CGFloat = 29
+
+    /// 行に分ける（部位の並び順はそのまま）。
+    static func rows(_ parts: [BodyPart]) -> [[BodyPart]] {
+        stride(from: 0, to: parts.count, by: perRow).map { Array(parts[$0..<min($0 + perRow, parts.count)]) }
+    }
+
+    /// count 個並べた1行の幅。
+    static func rowWidth(count: Int) -> CGFloat {
+        count <= 0 ? 0 : CGFloat(count) * dotSize + CGFloat(count - 1) * spacing
+    }
+
+    /// rows 行の高さ。
+    static func height(rows: Int) -> CGFloat {
+        rows <= 0 ? 0 : CGFloat(rows) * dotSize + CGFloat(rows - 1) * spacing
+    }
+
+    /// ドット欄の高さ（全10部位の行数ぶんを常に確保し、マスの高さを日によって変えない）。
+    static var areaHeight: CGFloat { height(rows: rows(BodyPart.allCases).count) }
+}
+
+/// S14 の画面の状態（見ている月・部位フィルタ・今日）。
+/// 日付が変わったときは「今日」だけを更新し、見ている月とフィルタはそのまま残す。
+struct CalendarViewState: Equatable {
+    var month: Date
+    var part: BodyPart?
+    /// 今日の0時（強調表示に使う）。
+    private(set) var today: Date
+
+    init(now: Date = Date(), calendar: Calendar = .current) {
+        month = CalendarText.monthStart(of: now, calendar: calendar)
+        part = nil
+        today = calendar.startOfDay(for: now)
+    }
+
+    /// 日付が変わったかを確かめ、変わっていれば今日を更新して true。
+    @discardableResult
+    mutating func refreshToday(now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        let day = calendar.startOfDay(for: now)
+        guard day != today else { return false }
+        today = day
+        return true
+    }
+
+    func isToday(_ day: Date, calendar: Calendar = .current) -> Bool {
+        calendar.isDate(day, inSameDayAs: today)
+    }
+}
+

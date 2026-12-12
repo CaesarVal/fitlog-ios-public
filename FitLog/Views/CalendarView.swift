@@ -9,8 +9,8 @@ struct CalendarView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @State private var navigator = AppNavigator()
-    @State private var month = CalendarText.monthStart(of: Date())
-    @State private var selectedPart: BodyPart?
+    /// 見ている月・部位フィルタ・今日。日付が変わっても月とフィルタはそのまま。
+    @State private var state = CalendarViewState()
     @State private var data: CalendarMonth?
     @State private var loadFailed = false
     @State private var showFabMenu = false
@@ -45,13 +45,20 @@ struct CalendarView: View {
         }
         .environment(navigator)
         .onAppear(perform: reload)
-        .onChange(of: month) { _, _ in reload() }
-        .onChange(of: selectedPart) { _, _ in reload() }
+        .onChange(of: state.month) { _, _ in reload() }
+        .onChange(of: state.part) { _, _ in reload() }
         .onChange(of: navigator.path.count) { _, count in
             if count == 0 { reload() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { reload() }
+            if phase == .active { dayMayHaveChanged() }
+        }
+        // 前面のまま日付が変わったとき（午前0時・時刻やタイムゾーンの変更）も、今日の強調を更新する
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            dayMayHaveChanged()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            dayMayHaveChanged()
         }
         .alert("記録を読み込めませんでした", isPresented: Binding(
             get: { fabRetry != nil }, set: { if !$0 { fabRetry = nil } })) {
@@ -68,16 +75,16 @@ struct CalendarView: View {
 
     private var monthHeader: some View {
         HStack {
-            Button { month = CalendarText.shift(month, by: -1) } label: {
+            Button { state.month = CalendarText.shift(state.month, by: -1) } label: {
                 Image(systemName: "chevron.left").foregroundStyle(Theme.primary)
             }
             .accessibilityLabel("前の月")
             Spacer()
-            Text(CalendarText.monthTitle(month))
+            Text(CalendarText.monthTitle(state.month))
                 .font(.headline)
                 .foregroundStyle(Theme.text)
             Spacer()
-            Button { month = CalendarText.shift(month, by: 1) } label: {
+            Button { state.month = CalendarText.shift(state.month, by: 1) } label: {
                 Image(systemName: "chevron.right").foregroundStyle(Theme.primary)
             }
             .accessibilityLabel("次の月")
@@ -87,9 +94,9 @@ struct CalendarView: View {
     private var partFilter: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip(title: "全て", color: nil, isSelected: selectedPart == nil) { selectedPart = nil }
+                chip(title: "全て", color: nil, isSelected: state.part == nil) { state.part = nil }
                 ForEach(BodyPart.allCases, id: \.self) { part in
-                    chip(title: part.displayName, color: part.color, isSelected: selectedPart == part) { selectedPart = part }
+                    chip(title: part.displayName, color: part.color, isSelected: state.part == part) { state.part = part }
                 }
             }
         }
@@ -146,28 +153,36 @@ struct CalendarView: View {
                     .font(.caption.bold())
                     .foregroundStyle(index == 0 ? .red : index == 6 ? .blue : Theme.subtext)
             }
-            ForEach(Array(CalendarText.gridDays(of: month).enumerated()), id: \.offset) { _, day in
+            ForEach(Array(CalendarText.gridDays(of: state.month).enumerated()), id: \.offset) { _, day in
                 if let day {
-                    let isToday = calendar.isDateInToday(day)
+                    let isToday = state.isToday(day)
                     let parts = dots[calendar.startOfDay(for: day)] ?? []
                     VStack(spacing: 2) {
                         Text("\(calendar.component(.day, from: day))")
                             .font(.subheadline)
                             .fontWeight(isToday ? .bold : .regular)
                             .foregroundStyle(isToday ? Theme.primary : Theme.text)
-                        HStack(spacing: 2) {
-                            ForEach(parts, id: \.self) { part in
-                                Circle().fill(part.color).frame(width: 5, height: 5)
+                        // 1行に最大5つで折り返し、その日のマスの中に収める（10部位でも2行）
+                        VStack(spacing: CalendarDotLayout.spacing) {
+                            ForEach(Array(CalendarDotLayout.rows(parts).enumerated()), id: \.offset) { _, row in
+                                HStack(spacing: CalendarDotLayout.spacing) {
+                                    ForEach(row, id: \.self) { part in
+                                        Circle().fill(part.color)
+                                            .frame(width: CalendarDotLayout.dotSize, height: CalendarDotLayout.dotSize)
+                                    }
+                                }
                             }
                         }
-                        .frame(height: 6)
+                        .frame(height: CalendarDotLayout.areaHeight, alignment: .top)
                     }
-                    .frame(height: 44)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .clipped()
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(calendar.component(.day, from: day))日" +
                                         (parts.isEmpty ? "" : "、" + parts.map(\.displayName).joined(separator: "・")))
                 } else {
-                    Color.clear.frame(height: 44)
+                    Color.clear.frame(height: 48)
                 }
             }
         }
@@ -193,7 +208,7 @@ struct CalendarView: View {
                 }
             }
         } else if data != nil {
-            Text(selectedPart == nil ? "この月の記録はありません" : "この月の\(selectedPart!.displayName)の記録はありません")
+            Text(state.part == nil ? "この月の記録はありません" : "この月の\(state.part!.displayName)の記録はありません")
                 .font(.subheadline)
                 .foregroundStyle(Theme.subtext)
                 .frame(maxWidth: .infinity)
@@ -239,9 +254,15 @@ struct CalendarView: View {
 
     // MARK: - 読み込み・FAB
 
+    /// 日付が変わっていれば今日を更新して読み直す（見ている月とフィルタはそのまま）。
+    private func dayMayHaveChanged() {
+        state.refreshToday()
+        reload()
+    }
+
     private func reload() {
         do {
-            data = try WorkoutStore(context: modelContext).calendarMonth(containing: month, part: selectedPart)
+            data = try WorkoutStore(context: modelContext).calendarMonth(containing: state.month, part: state.part)
             loadFailed = false
         } catch {
             data = nil
