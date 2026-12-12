@@ -7,31 +7,42 @@ import SwiftData
 struct BodyRecordView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
-    @StateObject private var healthKit = HealthKitService()
-    @State private var day = Calendar.current.startOfDay(for: Date())
-    @State private var record = BodyDay(day: Date(), readings: [])
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var model: BodyRecordModel
     @State private var phase: DayPhaseKind?
-    @State private var isLoading = true
     @State private var phaseLoadFailed = false
     @State private var saveFailed = false
 
-    private var isToday: Bool { Calendar.current.isDateInToday(day) }
+    init() {
+        let healthKit = HealthKitService()
+        _model = StateObject(wrappedValue: BodyRecordModel { day in
+            _ = await healthKit.requestAuthorization()
+            return try await healthKit.fetchReadings(on: day)
+        })
+    }
+
+    private var day: Date { model.day }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 dayPicker
-                if isLoading {
+                switch model.status {
+                case .loading:
                     ProgressView()
                         .padding(.top, 40)
-                } else if record.isEmpty {
-                    emptyCard
-                } else {
-                    valuesCard
+                case .failed:
+                    LoadFailedView { Task { await model.reload() } }
+                case .loaded:
+                    if let record = model.record, !record.isEmpty {
+                        valuesCard(record)
+                    } else {
+                        emptyCard
+                    }
                 }
                 phaseCard
-                if !record.isEmpty {
-                    samplesCard
+                if let record = model.shareable {
+                    samplesCard(record)
                 }
             }
             .padding()
@@ -41,14 +52,26 @@ struct BodyRecordView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: BodyText.shareText(record, phase: phase)) {
+                // 表示中の日の記録を読み終えたときだけ共有できる（切替中に別の日の値を渡さない）。
+                if let record = model.shareable {
+                    ShareLink(item: BodyText.shareText(record, phase: phase)) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("シェア")
+                } else {
                     Image(systemName: "square.and.arrow.up")
+                        .foregroundStyle(Theme.subtext.opacity(0.4))
+                        .accessibilityLabel("シェア（記録がないため使えません）")
                 }
-                .disabled(record.isEmpty)
-                .accessibilityLabel("シェア")
             }
         }
-        .task(id: day) { await load() }
+        .task { await model.reload() }
+        .onAppear(perform: loadPhase)
+        .onChange(of: model.day) { loadPhase() }
+        // ヘルスケアで記録して戻ってきたら読み直す。
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active { Task { await model.reload() } }
+        }
         .alert("フェーズを保存できませんでした", isPresented: $saveFailed) {
             Button("閉じる", role: .cancel) {}
         } message: {
@@ -57,15 +80,6 @@ struct BodyRecordView: View {
     }
 
     // MARK: - 読み込み
-
-    private func load() async {
-        isLoading = true
-        loadPhase()
-        _ = await healthKit.requestAuthorization()
-        let readings = await healthKit.fetchReadings(on: day)
-        record = BodyDay(day: day, readings: readings)
-        isLoading = false
-    }
 
     private func loadPhase() {
         do {
@@ -95,14 +109,14 @@ struct BodyRecordView: View {
             }
             .accessibilityLabel("前の日")
             Spacer()
-            Text(AppRoute.dayTitle(day, suffix: isToday ? "（今日）" : ""))
+            Text(AppRoute.dayTitle(day, suffix: model.isToday ? "（今日）" : ""))
                 .font(.headline)
                 .foregroundStyle(Theme.text)
             Spacer()
             Button { move(by: 1) } label: {
                 Image(systemName: "chevron.right")
             }
-            .disabled(isToday)
+            .disabled(model.isToday)
             .accessibilityLabel("次の日")
         }
         .tint(Theme.primary)
@@ -110,14 +124,13 @@ struct BodyRecordView: View {
     }
 
     private func move(by days: Int) {
-        guard let next = Calendar.current.date(byAdding: .day, value: days, to: day), next <= Date() else { return }
-        day = Calendar.current.startOfDay(for: next)
+        Task { await model.move(by: days) }
     }
 
     // MARK: - カード
 
     /// その日の代表値（項目ごとの最新サンプル）。
-    private var valuesCard: some View {
+    private func valuesCard(_ record: BodyDay) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(BodyMetric.allCases) { metric in
                 HStack {
@@ -209,7 +222,7 @@ struct BodyRecordView: View {
     }
 
     /// その日の全サンプル（時刻付き）。
-    private var samplesCard: some View {
+    private func samplesCard(_ record: BodyDay) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("この日の記録")
                 .font(.headline)

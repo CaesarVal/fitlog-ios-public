@@ -85,7 +85,8 @@ final class HealthKitService: ObservableObject {
     }
 
     /// 指定日の全サンプル（体重・体脂肪率・除脂肪体重）を時刻順で返す（S03）。体脂肪率は % 単位に直す。
-    func fetchReadings(on day: Date) async -> [BodyReading] {
+    /// 取得に失敗したら投げる（「データなし」と区別するため）。ヘルスケアを使えない端末では空。
+    func fetchReadings(on day: Date) async throws -> [BodyReading] {
         guard isAvailable else { return [] }
         let calendar = Calendar.current
         let start = calendar.startOfDay(for: day)
@@ -93,7 +94,7 @@ final class HealthKitService: ObservableObject {
         async let weight = samples(.bodyMass, unit: .gramUnit(with: .kilo), scale: 1, metric: .weight, start: start, end: end)
         async let fat = samples(.bodyFatPercentage, unit: .percent(), scale: 100, metric: .bodyFat, start: start, end: end)
         async let lean = samples(.leanBodyMass, unit: .gramUnit(with: .kilo), scale: 1, metric: .leanBodyMass, start: start, end: end)
-        let all = await weight + fat + lean
+        let all = try await weight + fat + lean
         return all.sorted { $0.date < $1.date }
     }
 
@@ -132,15 +133,20 @@ final class HealthKitService: ObservableObject {
         metric: BodyMetric,
         start: Date,
         end: Date
-    ) async -> [BodyReading] {
+    ) async throws -> [BodyReading] {
         guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return [] }
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
         let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
-        return await withCheckedContinuation { continuation in
+        return try await withCheckedThrowingContinuation { continuation in
             let query = HKSampleQuery(
                 sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
                 sortDescriptors: [sort]
-            ) { _, samples, _ in
+            ) { _, samples, error in
+                // 「データがない」は空として扱い、それ以外の失敗は呼び出し元へ返す。
+                if let error, (error as? HKError)?.code != .errorNoData {
+                    continuation.resume(throwing: error)
+                    return
+                }
                 let readings = (samples as? [HKQuantitySample] ?? []).map {
                     BodyReading(date: $0.startDate, metric: metric, value: $0.quantity.doubleValue(for: unit) * scale)
                 }

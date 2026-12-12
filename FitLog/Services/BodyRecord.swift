@@ -113,3 +113,70 @@ extension WorkoutStore {
         return try context.fetch(descriptor)
     }
 }
+
+/// S03 の読み込み状態。日付を切り替えたときに、前の日の遅れた応答で上書きしないようにする。
+@MainActor
+final class BodyRecordModel: ObservableObject {
+    enum Status: Equatable {
+        case loading
+        case loaded(BodyDay)
+        case failed
+    }
+
+    /// 表示中の日（その日の0時）。
+    @Published private(set) var day: Date
+    @Published private(set) var status: Status = .loading
+
+    private let calendar: Calendar
+    private let fetch: (Date) async throws -> [BodyReading]
+    /// 最後に始めた読み込みの番号。古い読み込みの結果は捨てる。
+    private var generation = 0
+
+    init(day: Date = Date(), calendar: Calendar = .current, fetch: @escaping (Date) async throws -> [BodyReading]) {
+        self.calendar = calendar
+        self.day = calendar.startOfDay(for: day)
+        self.fetch = fetch
+    }
+
+    /// 表示中の日の記録（読み込み済みのときだけ。別の日の記録は返さない）。
+    var record: BodyDay? {
+        guard case .loaded(let record) = status, calendar.isDate(record.day, inSameDayAs: day) else { return nil }
+        return record
+    }
+
+    /// 共有してよい記録（表示中の日のもので、空でない）。
+    var shareable: BodyDay? {
+        guard let record, !record.isEmpty else { return nil }
+        return record
+    }
+
+    var isToday: Bool { calendar.isDate(day, inSameDayAs: Date()) }
+
+    /// 日を移して読み込む（未来の日へは進まない）。
+    func move(by days: Int, now: Date = Date()) async {
+        guard let next = calendar.date(byAdding: .day, value: days, to: day),
+              calendar.startOfDay(for: next) <= calendar.startOfDay(for: now) else { return }
+        await select(day: next)
+    }
+
+    func select(day newDay: Date) async {
+        day = calendar.startOfDay(for: newDay)
+        await reload()
+    }
+
+    /// 表示中の日を読み直す（ヘルスケアから戻ったときなど）。
+    func reload() async {
+        generation += 1
+        let mine = generation
+        let target = day
+        status = .loading
+        do {
+            let readings = try await fetch(target)
+            guard mine == generation else { return }
+            status = .loaded(BodyDay(day: target, readings: readings, calendar: calendar))
+        } catch {
+            guard mine == generation else { return }
+            status = .failed
+        }
+    }
+}
