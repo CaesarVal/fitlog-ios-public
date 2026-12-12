@@ -70,7 +70,7 @@ enum BodyText {
 
     /// 共有用のテキスト（その日の代表値とフェーズ）。
     static func shareText(_ record: BodyDay, phase: DayPhaseKind?, calendar: Calendar = .current) -> String {
-        var lines = [AppRoute.dayTitle(record.day, suffix: " カラダ記録")]
+        var lines = [AppRoute.dayTitle(record.day, suffix: " カラダ記録", calendar: calendar)]
         for metric in BodyMetric.allCases {
             let value = record.latest(metric).map { metric.format($0.value) } ?? "データなし"
             lines.append("\(metric.title) \(value)")

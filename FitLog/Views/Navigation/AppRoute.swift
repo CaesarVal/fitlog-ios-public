@@ -47,8 +47,7 @@ extension AppRoute {
     }
 
     /// 「12月12日 トレーニング」のような見出し。
-    static func dayTitle(_ day: Date, suffix: String) -> String {
-        let calendar = Calendar(identifier: .gregorian)
+    static func dayTitle(_ day: Date, suffix: String, calendar: Calendar = Calendar(identifier: .gregorian)) -> String {
         let month = calendar.component(.month, from: day)
         let date = calendar.component(.day, from: day)
         return "\(month)月\(date)日\(suffix)"
