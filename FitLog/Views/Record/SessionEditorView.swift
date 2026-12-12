@@ -398,7 +398,7 @@ private struct SetRow: View {
                 intField(value: $set.reps)
             }
             Button {
-                set.isCompleted.toggle()
+                set.setCompleted(!set.isCompleted)
                 if set.isCompleted { onCompleteSet() }
             } label: {
                 Image(systemName: set.isCompleted ? "checkmark.circle.fill" : "circle")

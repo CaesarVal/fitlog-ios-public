@@ -50,6 +50,14 @@ final class BodyRecordTests: XCTestCase {
         XCTAssertEqual(BodyText.time(at(12, 7, 5), calendar: calendar), "7:05")
     }
 
+    /// 同じ時刻・同じ値のサンプルが2件あっても、一覧の ID は重ならない（ヘルスケアのサンプル UUID を使う）。
+    func testDuplicateReadingsKeepDistinctIds() {
+        let a = BodyReading(id: UUID(), date: at(12, 7), metric: .weight, value: 72)
+        let b = BodyReading(id: UUID(), date: at(12, 7), metric: .weight, value: 72)
+        let record = BodyDay(day: at(12, 12), readings: [a, b], calendar: calendar)
+        XCTAssertEqual(Set(record.readings.map(\.id)).count, 2)
+    }
+
     /// データがない日は空状態。
     func testEmptyDay() {
         XCTAssertTrue(BodyDay(day: at(12, 12), readings: [], calendar: calendar).isEmpty)

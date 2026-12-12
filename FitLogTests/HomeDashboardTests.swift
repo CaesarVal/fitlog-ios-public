@@ -165,6 +165,16 @@ final class HomeDashboardTests: XCTestCase {
         XCTAssertEqual(none.state, .noRecord)
     }
 
+    /// 日をまたいだトレーニングでは、セットを完了した日を0日目にする（セッションの記録日ではなく）。
+    func testRestUsesSetCompletionDayAcrossMidnight() throws {
+        let owner = session(on: day(12, 10, hour: 23), minutes: 60)
+        let item = try store.addExercise(exercise(.back), to: owner)
+        try store.fetchSets(of: item)[0].setCompleted(true, at: day(12, 11, hour: 0))
+        store.save()
+        let rings = try store.restRings(today: day(12, 11, hour: 9), calendar: calendar)
+        XCTAssertEqual(rings.first { $0.part == .back }?.label, "今日")
+    }
+
     /// 日数は端末の現地時刻の午前0時で進む（23:59 と翌 0:00 で1日違う）。
     func testRestDaysAdvanceAtLocalMidnight() throws {
         try train(.chest, on: day(12, 10, hour: 23))

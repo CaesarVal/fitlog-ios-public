@@ -286,6 +286,9 @@ final class WorkoutSet {
     var durationSec: Int
     var kcal: Double
     var isCompleted: Bool
+    /// 完了にした日時（休息の0日目に使う。日をまたいだトレーニングでも完了した日で数える）。
+    /// 以前のデータや未完了は nil（その場合はセッションの記録日で数える）。
+    var completedAt: Date?
 
     init(
         id: UUID = UUID(),
@@ -295,7 +298,8 @@ final class WorkoutSet {
         reps: Int = 0,
         durationSec: Int = 0,
         kcal: Double = 0,
-        isCompleted: Bool = false
+        isCompleted: Bool = false,
+        completedAt: Date? = nil
     ) {
         self.id = id
         self.workoutExerciseId = workoutExerciseId
@@ -305,6 +309,18 @@ final class WorkoutSet {
         self.durationSec = durationSec
         self.kcal = kcal
         self.isCompleted = isCompleted
+        self.completedAt = isCompleted ? completedAt : nil
+    }
+
+    /// 完了を付け外しする（付けたときは日時を残し、外したら消す）。
+    func setCompleted(_ done: Bool, at date: Date = Date()) {
+        isCompleted = done
+        completedAt = done ? date : nil
+    }
+
+    /// 入力されていない初期状態か（重さ・回数・時間・kcal がすべて0で未完了）。
+    var isBlank: Bool {
+        !isCompleted && weightKg == 0 && reps == 0 && durationSec == 0 && kcal == 0
     }
 
     /// セットのボリューム（重量 × 回数）。SPEC.md §6。

@@ -48,7 +48,7 @@ struct RecentRecordSheet: View {
             }
         }
         .onAppear(perform: reload)
-        .confirmationDialog("完了したセットも置き換わります。読み込みますか？", isPresented: $confirmReplace, titleVisibility: .visible) {
+        .confirmationDialog("今のセットの入力が置き換わります。読み込みますか？", isPresented: $confirmReplace, titleVisibility: .visible) {
             Button("読み込む", role: .destructive, action: load)
             Button("キャンセル", role: .cancel) {}
         }
@@ -128,8 +128,9 @@ struct RecentRecordSheet: View {
 
     private var loadButton: some View {
         Button {
-            let hasCompleted = (try? WorkoutStore(context: modelContext).fetchSets(of: item).contains(where: \.isCompleted)) ?? true
-            if hasCompleted { confirmReplace = true } else { load() }
+            // 入力前の空のセットだけなら、そのまま置き換える。入力済み（未完了を含む）なら確認する。
+            let current = try? WorkoutStore(context: modelContext).fetchSets(of: item)
+            if let current, WorkoutStore.isUntouched(current) { load() } else { confirmReplace = true }
         } label: {
             Text("この記録を読み込む")
                 .font(.headline)

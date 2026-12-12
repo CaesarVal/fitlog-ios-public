@@ -164,6 +164,39 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(HistoryText.memoDate(memo.date, calendar: calendar), "26.12.02（水）")
     }
 
+    /// 予定に入れただけで完了セットのない種目は、セッションが完了していても「最近の記録」「前回メモ」に使わない。
+    func testRecentRecordsSkipUnperformedExercise() throws {
+        let bench = exercise("ベンチプレス", .chest), row = exercise("ロウ", .back)
+        try completed(on: day(5), [(bench, [(50, 10)], "前のメモ")])
+        let skipped = try completed(on: day(9), [(row, [(40, 10)], "")])
+        let unperformed = try store.addExercise(bench, to: skipped)   // 完了セットなし
+        unperformed.memo = "やらなかった"
+        store.save()
+        let today = try store.addExercises([bench], on: day(12), calendar: calendar)
+        store.save()
+        let records = try store.recentRecords(exerciseId: bench.id, excluding: today.id)
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(records[0].entry.item.memo, "前のメモ")
+        XCTAssertEqual(try store.previousMemo(exerciseId: bench.id, excluding: today.id)?.memo, "前のメモ")
+    }
+
+    /// S05 は件数を区切って読める（「さらに表示」で増やす）。
+    func testHistorySessionsLimit() throws {
+        let bench = exercise("ベンチプレス", .chest)
+        for d in 1...3 { try completed(on: day(d), [(bench, [(50, 10)], "")]) }
+        XCTAssertEqual(try store.historySessions(limit: 2).count, 2)
+        XCTAssertEqual(try store.historySessions(limit: 10).count, 3)
+    }
+
+    /// 置き換え前の確認：空のセット1つだけなら確認しない。入力済み（未完了でも）やセットを増やしていれば確認する。
+    func testIsUntouched() {
+        let id = UUID()
+        XCTAssertTrue(WorkoutStore.isUntouched([WorkoutSet(workoutExerciseId: id, order: 0)]))
+        XCTAssertFalse(WorkoutStore.isUntouched([WorkoutSet(workoutExerciseId: id, order: 0, weightKg: 40)]))
+        XCTAssertFalse(WorkoutStore.isUntouched([WorkoutSet(workoutExerciseId: id, order: 0),
+                                                 WorkoutSet(workoutExerciseId: id, order: 1)]))
+    }
+
     /// セット明細の書式。
     func testSetLine() {
         let set = WorkoutSet(workoutExerciseId: UUID(), order: 0, weightKg: 55, reps: 8, durationSec: 600, kcal: 70)

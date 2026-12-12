@@ -13,6 +13,11 @@ struct HistorySelectView: View {
     @State private var selection: [UUID] = []
     @State private var loadFailed = false
     @State private var saveFailed = false
+    /// 一度に出す件数。「さらに表示」で増やす。
+    @State private var limit = Self.pageSize
+    @State private var hasMore = false
+
+    static let pageSize = 30
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +33,15 @@ struct HistorySelectView: View {
                     }
                     ForEach(sessions) { entry in
                         sessionRow(entry)
+                    }
+                    if hasMore {
+                        Button("さらに表示") {
+                            limit += Self.pageSize
+                            reload()
+                        }
+                        .font(.subheadline.bold())
+                        .tint(Theme.primary)
+                        .padding(.vertical, 8)
                     }
                 }
                 .padding()
@@ -47,7 +61,10 @@ struct HistorySelectView: View {
 
     private func reload() {
         do {
-            sessions = try WorkoutStore(context: modelContext).historySessions()
+            // 1件多く読んで、続きがあるかを知る
+            let loaded = try WorkoutStore(context: modelContext).historySessions(limit: limit + 1)
+            hasMore = loaded.count > limit
+            sessions = Array(loaded.prefix(limit))
             loadFailed = false
             // 一覧が変わったら、なくなった種目の選択を外す
             let ids = Set(sessions.flatMap { $0.items.map(\.id) })
@@ -55,6 +72,7 @@ struct HistorySelectView: View {
         } catch {
             sessions = []
             selection = []
+            hasMore = false
             loadFailed = true
         }
     }

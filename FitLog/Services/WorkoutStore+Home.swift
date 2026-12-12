@@ -123,21 +123,24 @@ extension WorkoutStore {
         }
     }
 
-    /// 部位ごとの最終実施日（完了したセットがあるセッションの記録日）。
+    /// 部位ごとの最終実施日（セットを完了した日。完了日時のない以前のデータはセッションの記録日）。
     func lastTrainedDates() throws -> [BodyPart: Date] {
         let completedSets = try context.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.isCompleted }))
         guard !completedSets.isEmpty else { return [:] }
-        let doneItemIds = Set(completedSets.map(\.workoutExerciseId))
-        let items = try context.fetch(FetchDescriptor<WorkoutExercise>()).filter { doneItemIds.contains($0.id) }
+        let items = Dictionary(try context.fetch(FetchDescriptor<WorkoutExercise>()).map { ($0.id, $0) },
+                               uniquingKeysWith: { first, _ in first })
         let sessions = Dictionary(try context.fetch(FetchDescriptor<WorkoutSession>()).map { ($0.id, $0) },
                                   uniquingKeysWith: { first, _ in first })
         let exercises = Dictionary(try context.fetch(FetchDescriptor<Exercise>()).map { ($0.id, $0) },
                                    uniquingKeysWith: { first, _ in first })
         var result: [BodyPart: Date] = [:]
-        for item in items {
-            guard let session = sessions[item.sessionId], let part = exercises[item.exerciseId]?.category else { continue }
-            if let current = result[part], current >= session.date { continue }
-            result[part] = session.date
+        for set in completedSets {
+            guard let item = items[set.workoutExerciseId],
+                  let session = sessions[item.sessionId],
+                  let part = exercises[item.exerciseId]?.category else { continue }
+            let date = set.completedAt ?? session.date
+            if let current = result[part], current >= date { continue }
+            result[part] = date
         }
         return result
     }

@@ -148,7 +148,7 @@ final class HealthKitService: ObservableObject {
                     return
                 }
                 let readings = (samples as? [HKQuantitySample] ?? []).map {
-                    BodyReading(date: $0.startDate, metric: metric, value: $0.quantity.doubleValue(for: unit) * scale)
+                    BodyReading(id: $0.uuid, date: $0.startDate, metric: metric, value: $0.quantity.doubleValue(for: unit) * scale)
                 }
                 continuation.resume(returning: readings)
             }

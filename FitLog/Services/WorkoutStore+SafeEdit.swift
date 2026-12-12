@@ -96,6 +96,7 @@ struct SetSnapshot {
     let durationSec: Int
     let kcal: Double
     let isCompleted: Bool
+    let completedAt: Date?
 
     init(_ set: WorkoutSet) {
         order = set.order
@@ -104,11 +105,12 @@ struct SetSnapshot {
         durationSec = set.durationSec
         kcal = set.kcal
         isCompleted = set.isCompleted
+        completedAt = set.completedAt
     }
 
     func make(workoutExerciseId: UUID) -> WorkoutSet {
         WorkoutSet(workoutExerciseId: workoutExerciseId, order: order, weightKg: weightKg, reps: reps,
-                   durationSec: durationSec, kcal: kcal, isCompleted: isCompleted)
+                   durationSec: durationSec, kcal: kcal, isCompleted: isCompleted, completedAt: completedAt)
     }
 }
 

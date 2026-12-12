@@ -54,27 +54,47 @@ extension WorkoutStore {
         return result
     }
 
-    /// その種目を過去に行った記録を新しい順に（S12）。今のセッションと、完了していないセッションは除く。
+    /// その種目を過去に行った記録を新しい順に（S12）。今のセッション、完了していないセッション、
+    /// その種目で完了したセットが1つもない記録（予定に入れただけで行わなかった種目）は除く。
     func recentRecords(exerciseId: UUID, excluding sessionId: UUID) throws -> [RecentRecord] {
-        let items = try context.fetch(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == exerciseId }))
         let exercise = try fetchExercise(id: exerciseId)
         var records: [RecentRecord] = []
+        for (item, session) in try pastOccurrences(exerciseId: exerciseId, excluding: sessionId) {
+            let sets = try fetchSets(of: item)
+            guard sets.contains(where: \.isCompleted) else { continue }
+            records.append(RecentRecord(session: session, entry: HistoryItem(item: item, exercise: exercise, sets: sets)))
+        }
+        return records
+    }
+
+    /// 前回のメモ（S08。その種目を行った過去の記録で、メモが空でない最新のもの）。
+    /// 新しい順に見て、メモのある記録だけセットを読む（全履歴のセットを読まない）。
+    func previousMemo(exerciseId: UUID, excluding sessionId: UUID) throws -> (date: Date, memo: String)? {
+        for (item, session) in try pastOccurrences(exerciseId: exerciseId, excluding: sessionId) {
+            let memo = item.memo.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !memo.isEmpty, try fetchSets(of: item).contains(where: \.isCompleted) else { continue }
+            return (Self.sortDate(of: session), memo)
+        }
+        return nil
+    }
+
+    /// その種目が入った、完了したセッションの記録を新しい順に（セットは読まない）。
+    private func pastOccurrences(exerciseId: UUID, excluding sessionId: UUID) throws -> [(WorkoutExercise, WorkoutSession)] {
+        let items = try context.fetch(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == exerciseId }))
+        var result: [(WorkoutExercise, WorkoutSession)] = []
         for item in items where item.sessionId != sessionId {
             guard let session = try fetchSession(id: item.sessionId), session.status == .completed else { continue }
-            records.append(RecentRecord(session: session, entry: HistoryItem(item: item, exercise: exercise, sets: try fetchSets(of: item))))
+            result.append((item, session))
         }
-        return records.sorted {
-            let left = Self.sortDate(of: $0.session), right = Self.sortDate(of: $1.session)
-            return left != right ? left > right : $0.entry.item.order > $1.entry.item.order
+        return result.sorted {
+            let left = Self.sortDate(of: $0.1), right = Self.sortDate(of: $1.1)
+            return left != right ? left > right : $0.0.order > $1.0.order
         }
     }
 
-    /// 前回のメモ（S08。その種目の過去の記録で、メモが空でない最新のもの）。
-    func previousMemo(exerciseId: UUID, excluding sessionId: UUID) throws -> (date: Date, memo: String)? {
-        let trimmed = { (memo: String) in memo.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let record = try recentRecords(exerciseId: exerciseId, excluding: sessionId)
-            .first(where: { !trimmed($0.entry.item.memo).isEmpty }) else { return nil }
-        return (Self.sortDate(of: record.session), trimmed(record.entry.item.memo))
+    /// 今のセットが入力前の初期状態か（空のセット1つだけ）。そうでなければ置き換え前に確認する（S12）。
+    static func isUntouched(_ sets: [WorkoutSet]) -> Bool {
+        sets.count <= 1 && sets.allSatisfy(\.isBlank)
     }
 
     private func historyItems(sessionId: UUID) throws -> [HistoryItem] {

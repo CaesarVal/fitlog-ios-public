@@ -32,11 +32,18 @@ enum BodyMetric: String, CaseIterable, Identifiable {
 
 /// ヘルスケアのサンプル1件（体脂肪率は % 単位。例: 18.5）。
 struct BodyReading: Equatable, Identifiable {
+    /// ヘルスケアのサンプルの UUID（同じ時刻・同じ値のサンプルが複数あっても重ならない）。
+    let id: UUID
     let date: Date
     let metric: BodyMetric
     let value: Double
 
-    var id: String { "\(metric.rawValue)-\(date.timeIntervalSince1970)-\(value)" }
+    init(id: UUID = UUID(), date: Date, metric: BodyMetric, value: Double) {
+        self.id = id
+        self.date = date
+        self.metric = metric
+        self.value = value
+    }
 }
 
 /// ある日のカラダ記録。代表値は項目ごとのその日の最新サンプル（SPEC.md §3 S03）。
