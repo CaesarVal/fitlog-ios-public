@@ -4,9 +4,10 @@ import SwiftData
 /// S18 マイページ（プロフィール）（SPEC.md §3 S18【確】）。ホーム右上のプロフィールアイコンから開く。
 /// 個人データ: 身長／身体活動レベル／トレーニング歴／運動目的。目標設定: 目標体重／週のトレーニング時間。
 /// 各行を押すと選択・入力の画面へ。週のトレーニング時間はホームの「今週のトレーニング目標」の目標になる。
-/// 右上のギア（S22 アプリ設定）は段階8の後の区切りで扱う。
+/// 右上のギアから設定（S22）を開く。
 struct MyPageView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(AppNavigator.self) private var navigator
     @State private var profile: UserProfile?
     @State private var goals: GoalSettings?
     @State private var loadFailed = false
@@ -79,6 +80,12 @@ struct MyPageView: View {
         .background(Theme.background)
         .navigationTitle("マイページ")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { navigator.push(.settings) } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("設定")
+            }
+        }
         .onAppear(perform: reload)
     }
 

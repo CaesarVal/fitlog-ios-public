@@ -19,6 +19,8 @@ struct HomeView: View {
     @State private var weightSamples: [WeightPoint] = []
     @State private var weekly: WeeklySummary?
     @State private var restRings: [RestRingItem] = []
+    /// ホームに出すカード（S24 ダッシュボード設定の表示・並び順）。
+    @State private var cards: [DashboardCardType] = DashboardCardType.allCases
     /// 週間目標・休息を読めなかったとき true（古い値や 0 分を出さず、再試行を案内する）。
     @State private var dashboardFailed = false
     @State private var showFabMenu = false
@@ -88,9 +90,19 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     header
-                    weightCard
-                    weeklyGoalCard
-                    restRingsCard
+                    ForEach(cards, id: \.self) { card in
+                        switch card {
+                        case .weightGraph: weightCard
+                        case .weeklyTime: weeklyGoalCard
+                        case .restRings: restRingsCard
+                        }
+                    }
+                    if cards.isEmpty {
+                        Text("表示するカードがありません。マイページの設定（ホームのダッシュボード設定）で選べます。")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.subtext)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding()
             }
@@ -126,6 +138,8 @@ struct HomeView: View {
     /// 週間目標と休息リングを記録から読み直す。失敗したら両方を消して再試行を出す。
     private func reloadDashboard() {
         let store = WorkoutStore(context: modelContext)
+        // カードの出し分けは、読めなければ初期値（3枚とも表示）にする。
+        cards = (try? store.visibleDashboardCards()) ?? DashboardCardType.allCases
         do {
             let summary = try store.weeklySummary(containing: Date())
             let rings = try store.restRings()
