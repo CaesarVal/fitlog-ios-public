@@ -289,7 +289,7 @@ struct HomeView: View {
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                 Spacer()
-                Button(action: {}) {
+                Button(action: { navigator.push(.restSettings) }) {
                     Image(systemName: "gearshape")
                         .foregroundStyle(Theme.primary)
                 }

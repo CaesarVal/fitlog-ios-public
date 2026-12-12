@@ -22,6 +22,8 @@ enum AppRoute: Hashable {
     case notificationSettings
     /// S18 マイページ（ホームのプロフィールアイコン）
     case myPage
+    /// S21 休息期間設定（ホームの「部位ごとの休息期間」のギア。S22 からの入り口は設定画面の工程で足す）
+    case restSettings
     /// S07 ルーティンから選択（S04 から。選んだルーティンをその日の予定へ読み込む）
     case routineSelect(day: Date)
     /// S19 ルーティン作成（名前を入れてから種目を選ぶ）
@@ -63,6 +65,8 @@ extension AppRoute {
             PendingScreen(title: "通知設定", screenId: "S23", stage: "段階8")
         case .myPage:
             MyPageView()
+        case .restSettings:
+            RestSettingsView()
         case .routineSelect(let day):
             RoutineSelectView(day: day)
         case .routineCreate:
