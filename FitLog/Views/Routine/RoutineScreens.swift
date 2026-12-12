@@ -11,7 +11,7 @@ struct RoutineCreateView: View {
     @State private var name = ""
     /// 作成済みのルーティン（選択画面から戻ってきたら、作り直さずに名前だけ合わせる）。
     @State private var createdId: UUID?
-    @State private var saveFailed = false
+    @State private var errorMessage: String?
     @FocusState private var focused: Bool
 
     private var canProceed: Bool { WorkoutStore.routineName(name) != nil }
@@ -56,23 +56,25 @@ struct RoutineCreateView: View {
         .navigationTitle("ルーティン作成")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { focused = createdId == nil }
-        .alert("保存できませんでした", isPresented: $saveFailed) {
+        .alert("保存できませんでした", isPresented: Binding(
+            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("入力はそのままです。もう一度お試しください。")
+            Text(errorMessage ?? "")
         }
     }
 
+    /// ルーティンを用意してから選択画面へ進む。用意できなければ進まず、入力を残して再試行できるようにする。
     private func proceed(to route: (UUID) -> AppRoute) {
-        let store = WorkoutStore(context: modelContext)
-        if let id = createdId, let routine = try? store.fetchRoutine(id: id) {
-            guard store.renameRoutineAndSave(routine, to: name) else { saveFailed = true; return }
-            navigator.push(route(id))
-            return
+        switch WorkoutStore(context: modelContext).prepareRoutineForPick(existingId: createdId, name: name) {
+        case .success(let routine):
+            createdId = routine.id
+            navigator.push(route(routine.id))
+        case .failure(.loadFailed):
+            errorMessage = "作成中のルーティンを読み込めませんでした。入力はそのままです。もう一度お試しください。"
+        case .failure:
+            errorMessage = "入力はそのままです。もう一度お試しください。"
         }
-        guard let routine = store.createRoutineAndSave(name: name) else { saveFailed = true; return }
-        createdId = routine.id
-        navigator.push(route(routine.id))
     }
 }
 
@@ -91,6 +93,8 @@ struct RoutineEditView: View {
     @State private var name = ""
     @State private var loadFailed = false
     @State private var errorMessage: String?
+    /// 名前の保存に失敗した（読み直しで入力中の名前を上書きしない）。
+    @State private var nameUnsaved = false
     @FocusState private var nameFocused: Bool
 
     private var store: WorkoutStore { WorkoutStore(context: modelContext) }
@@ -144,7 +148,7 @@ struct RoutineEditView: View {
             TextField("ルーティン名を入力してください", text: $name)
                 .focused($nameFocused)
                 .submitLabel(.done)
-                .onSubmit(commitName)
+                .onSubmit { commitName() }
                 .onChange(of: nameFocused) { _, isFocused in
                     if !isFocused { commitName() }
                 }
@@ -184,7 +188,7 @@ struct RoutineEditView: View {
                 return
             }
             routine = found
-            if !nameFocused { name = found.name }
+            if !nameFocused && !nameUnsaved { name = found.name }
             entries = try store.routineEntries(routineId: routineId)
             loadFailed = false
         } catch {
@@ -193,28 +197,42 @@ struct RoutineEditView: View {
         }
     }
 
-    /// 名前を保存する。空にしたら元の名前に戻す（ルーティン名は必須）。
-    private func commitName() {
-        guard let routine else { return }
+    /// 名前を保存する。空にしたら元の名前に戻す（ルーティン名は必須）。失敗したら入力を残して false。
+    @discardableResult
+    private func commitName() -> Bool {
+        guard let routine else { return false }
         guard WorkoutStore.routineName(name) != nil else {
             name = routine.name
-            return
+            nameUnsaved = false
+            return true
         }
-        if !store.renameRoutineAndSave(routine, to: name) {
-            errorMessage = "ルーティン名を保存できませんでした。もう一度お試しください。"
+        guard store.renameRoutineAndSave(routine, to: name) else {
+            nameUnsaved = true
+            errorMessage = "ルーティン名を保存できませんでした。入力はそのままです。もう一度お試しください。"
+            return false
         }
+        nameUnsaved = false
+        return true
     }
 
-    /// 入力をまとめて保存する（画面を離れるとき・アプリが裏に回るとき）。
-    private func commit() {
-        if WorkoutStore.routineName(name) != nil, let routine, routine.name != WorkoutStore.routineName(name) {
-            _ = store.renameRoutineAndSave(routine, to: name)
+    /// 名前と目標セットをまとめて保存する。失敗したら知らせ、入力は残す（画面を離れるとき・アプリが裏に回るとき・選択画面へ進む前）。
+    @discardableResult
+    private func commit() -> Bool {
+        guard let routine else { return false }
+        if WorkoutStore.routineName(name) == nil { name = routine.name }
+        guard store.saveRoutineEdits(routine, name: name) else {
+            nameUnsaved = routine.name != WorkoutStore.routineName(name)
+            errorMessage = "ルーティンを保存できませんでした。入力はそのままです。もう一度お試しください。"
+            return false
         }
-        _ = store.save()
+        nameUnsaved = false
+        return true
     }
 
+    /// 保存できたときだけ選択画面へ進む（保存に失敗したままでは進まず、再試行できるようにする）。
     private func goPick(_ route: AppRoute) {
-        commitName()
+        nameFocused = false
+        guard commit() else { return }
         navigator.push(route)
     }
 
@@ -335,6 +353,8 @@ enum RoutineColumns {
 }
 
 /// 目標セット1行。記録タイプで入力欄が変わる。
+/// どの欄も、正しい値になった時点でその場で反映する（確定キーを押す前にセットを足したり画面を離れたりしても取りこぼさない）。
+/// 読めない・範囲外の入力は反映せず、欄を離れたら今の値の表示に戻す。
 private struct RoutineTargetRow: View {
     let number: Int
     let recordType: RecordType
@@ -347,44 +367,76 @@ private struct RoutineTargetRow: View {
                 .foregroundStyle(Theme.subtext)
             switch recordType {
             case .weightReps:
-                numberField(weightBinding, decimals: true)
-                numberField(repsBinding, decimals: false)
+                weightField
+                repsField
             case .timeKcal:
-                DurationField(seconds: durationBinding)
-                numberField(kcalBinding, decimals: true)
+                DurationField(seconds: Binding(get: { target.durationSec ?? 0 }, set: { target.durationSec = $0 }))
+                kcalField
             case .timeOnly:
-                DurationField(seconds: durationBinding)
+                DurationField(seconds: Binding(get: { target.durationSec ?? 0 }, set: { target.durationSec = $0 }))
             case .repsOnly:
-                numberField(repsBinding, decimals: false)
+                repsField
             }
         }
         .font(.body.monospacedDigit())
     }
 
-    private var weightBinding: Binding<Double> {
-        Binding(get: { target.weightKg ?? 0 }, set: { target.weightKg = max(0, $0) })
-    }
-    private var repsBinding: Binding<Double> {
-        Binding(get: { Double(target.reps ?? 0) }, set: { target.reps = max(0, Int($0)) })
-    }
-    private var kcalBinding: Binding<Double> {
-        Binding(get: { target.kcal ?? 0 }, set: { target.kcal = max(0, $0) })
-    }
-    private var durationBinding: Binding<Int> {
-        Binding(get: { target.durationSec ?? 0 }, set: { target.durationSec = max(0, $0) })
+    private var weightField: some View {
+        TargetTextField(display: RoutineTargetInput.text(target.weightKg ?? 0), keyboard: .decimalPad) { text in
+            guard let value = RoutineTargetInput.weight(text) else { return false }
+            target.weightKg = value
+            return true
+        }
     }
 
-    private func numberField(_ value: Binding<Double>, decimals: Bool) -> some View {
-        TextField("0", value: value, format: .number.precision(.fractionLength(0...(decimals ? 2 : 0))))
-            .keyboardType(decimals ? .decimalPad : .numberPad)
+    private var kcalField: some View {
+        TargetTextField(display: RoutineTargetInput.text(target.kcal ?? 0), keyboard: .decimalPad) { text in
+            guard let value = RoutineTargetInput.kcal(text) else { return false }
+            target.kcal = value
+            return true
+        }
+    }
+
+    private var repsField: some View {
+        TargetTextField(display: String(target.reps ?? 0), keyboard: .numberPad) { text in
+            guard let value = RoutineTargetInput.reps(text) else { return false }
+            target.reps = value
+            return true
+        }
+    }
+}
+
+/// 目標セットの入力欄。文字が変わるたびに apply で読み、読めたら反映する。欄を離れたら表示を今の値に揃える。
+private struct TargetTextField: View {
+    let display: String
+    let keyboard: UIKeyboardType
+    let apply: (String) -> Bool
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("0", text: $text)
+            .keyboardType(keyboard)
             .multilineTextAlignment(.center)
+            .focused($focused)
+            .onAppear { text = display }
+            .onChange(of: text) { _, newValue in
+                if focused { _ = apply(newValue) }
+            }
+            .onChange(of: focused) { _, isFocused in
+                if !isFocused { text = display }
+            }
+            .onChange(of: display) { _, newValue in
+                if !focused { text = newValue }
+            }
             .padding(.vertical, 6)
             .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
             .frame(maxWidth: .infinity)
     }
 }
 
-/// 時間の入力（「15」は15分、「15:30」は15分30秒、「1:15:00」は1時間15分）。読めない入力は元に戻す。
+/// 時間の入力（「15」は15分、「15:30」は15分30秒、「1:15:00」は1時間15分）。
+/// 正しい形になった時点で反映し、読めない入力は欄を離れたら元の表示に戻す。
 private struct DurationField: View {
     @Binding var seconds: Int
     @State private var text = ""
@@ -395,19 +447,16 @@ private struct DurationField: View {
             .keyboardType(.numbersAndPunctuation)
             .multilineTextAlignment(.center)
             .focused($focused)
-            .onSubmit(commit)
+            .onChange(of: text) { _, newValue in
+                if focused, let value = TimeFormat.parseDuration(newValue) { seconds = value }
+            }
             .onChange(of: focused) { _, isFocused in
-                if !isFocused { commit() }
+                if !isFocused { text = TimeFormat.hoursMinutesSeconds(seconds) }
             }
             .onAppear { text = TimeFormat.hoursMinutesSeconds(seconds) }
             .padding(.vertical, 6)
             .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
             .frame(maxWidth: .infinity)
-    }
-
-    private func commit() {
-        if let value = TimeFormat.parseDuration(text) { seconds = value }
-        text = TimeFormat.hoursMinutesSeconds(seconds)
     }
 }
 

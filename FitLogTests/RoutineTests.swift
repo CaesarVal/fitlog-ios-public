@@ -231,6 +231,84 @@ final class RoutineTests: XCTestCase {
         XCTAssertNil(store.loadRoutineAndSave(empty, on: day(12), calendar: calendar))
     }
 
+    // MARK: - レビュー対応（24c724b）
+
+    /// 回数は整数だけ・範囲内だけ。大きな数を貼り付けても落ちずに nil（今の値を残す）。
+    /// 重さ・kcal は非有限値や範囲外、小数3桁以上を読まない。
+    func testTargetInputValidation() {
+        XCTAssertNil(RoutineTargetInput.reps("99999999999999999999999999"))
+        XCTAssertNil(RoutineTargetInput.reps("12.5"))
+        XCTAssertNil(RoutineTargetInput.reps("-1"))
+        XCTAssertNil(RoutineTargetInput.reps("1e3"))
+        XCTAssertNil(RoutineTargetInput.reps("１２"))
+        XCTAssertNil(RoutineTargetInput.reps("10000"))
+        XCTAssertNil(RoutineTargetInput.reps(""))
+        XCTAssertEqual(RoutineTargetInput.reps(" 12 "), 12)
+        XCTAssertEqual(RoutineTargetInput.reps("9999"), 9999)
+
+        for bad in ["inf", "nan", "1e400", "-5", "10000", "55.555", "1.2.3", "", "999999999999999999999"] {
+            XCTAssertNil(RoutineTargetInput.weight(bad), bad)
+        }
+        XCTAssertEqual(RoutineTargetInput.weight("55.5"), 55.5)
+        XCTAssertEqual(RoutineTargetInput.weight("55,25"), 55.25)
+        XCTAssertEqual(RoutineTargetInput.weight("0"), 0)
+        XCTAssertEqual(RoutineTargetInput.kcal("70"), 70)
+        XCTAssertNil(RoutineTargetInput.kcal("nan"))
+        XCTAssertEqual(RoutineTargetInput.text(55.5), "55.5")
+        XCTAssertEqual(RoutineTargetInput.text(40), "40")
+        XCTAssertEqual(RoutineTargetInput.text(.infinity), "0")
+    }
+
+    /// S19：作成済みのルーティンを読み込めなかったら、新しく作らずに失敗にする。
+    func testPrepareRoutineDoesNotCreateOnLoadError() throws {
+        let routine = try XCTUnwrap(store.createRoutineAndSave(name: "宅トレ"))
+        let failed = store.prepareRoutineForPick(existingId: routine.id, name: "宅トレ 全身",
+                                                 fetch: { _ in throw CocoaError(.fileReadUnknown) })
+        XCTAssertEqual(failed.failureValue, .loadFailed)
+        XCTAssertEqual(try store.routineSummaries().count, 1)
+        XCTAssertEqual(routine.name, "宅トレ")
+
+        // 読めれば同じルーティンの名前を合わせる
+        let same = store.prepareRoutineForPick(existingId: routine.id, name: "宅トレ 全身")
+        XCTAssertEqual(same.successValue?.id, routine.id)
+        XCTAssertEqual(routine.name, "宅トレ 全身")
+        XCTAssertEqual(try store.routineSummaries().count, 1)
+
+        // 名前が空なら何もしない。見つからない（ほかで削除された）ときだけ作り直す
+        XCTAssertEqual(store.prepareRoutineForPick(existingId: routine.id, name: " ").failureValue, .invalidName)
+        let recreated = store.prepareRoutineForPick(existingId: UUID(), name: "新しい")
+        XCTAssertNotNil(recreated.successValue)
+        XCTAssertEqual(try store.routineSummaries().count, 2)
+
+        // 保存に失敗したら失敗を返し、名前は元のまま
+        XCTAssertEqual(failingSecondSave().prepareRoutineForPick(existingId: routine.id, name: "別名").failureValue,
+                       .saveFailed)
+        XCTAssertEqual(routine.name, "宅トレ 全身")
+    }
+
+    /// S20：保存に失敗しても、ルーティンへ反映した目標セットは残し、false を返す（選択画面へ進まない）。再試行で保存できる。
+    func testSaveRoutineEditsKeepsInputOnFailure() throws {
+        let routine = try XCTUnwrap(store.createRoutineAndSave(name: "胸"))
+        let bench = exercise("ベンチプレス")
+        XCTAssertTrue(store.addExercisesToRoutineAndSave([bench], routineId: routine.id))
+        let item = try XCTUnwrap(store.routineItems(routineId: routine.id).first)
+        store.setTargets([RoutineTargetSet(weightKg: 62.5, reps: 5)], of: item)
+
+        var failing = store!
+        failing.saveHandler = { throw CocoaError(.fileWriteUnknown) }
+        XCTAssertFalse(failing.saveRoutineEdits(routine, name: "胸の日"))
+        XCTAssertEqual(item.sets, [RoutineTargetSet(weightKg: 62.5, reps: 5)])
+        XCTAssertEqual(routine.name, "胸")
+        XCTAssertFalse(failingSecondSave().saveRoutineEdits(routine, name: "胸の日"))
+        XCTAssertEqual(routine.name, "胸")
+
+        XCTAssertTrue(store.saveRoutineEdits(routine, name: "胸の日"))
+        XCTAssertEqual(routine.name, "胸の日")
+        XCTAssertTrue(store.saveRoutineEdits(routine, name: "  "))   // 空の名前では名前を変えない
+        XCTAssertEqual(routine.name, "胸の日")
+        XCTAssertEqual(try store.routineItems(routineId: routine.id).first?.sets, [RoutineTargetSet(weightKg: 62.5, reps: 5)])
+    }
+
     // MARK: - 画面の補助
 
     /// 種目を足し終えたら、作成・選択の画面を閉じて編集を開く（すでに編集の上なら戻るだけ）。
@@ -260,4 +338,9 @@ final class RoutineTests: XCTestCase {
         XCTAssertEqual(WorkoutStore.routineName(" 腕 "), "腕")
         XCTAssertEqual(WorkoutStore.copyName(of: "腕"), "腕のコピー")
     }
+}
+
+private extension Result {
+    var successValue: Success? { if case .success(let value) = self { return value } else { return nil } }
+    var failureValue: Failure? { if case .failure(let error) = self { return error } else { return nil } }
 }

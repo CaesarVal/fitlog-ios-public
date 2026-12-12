@@ -82,6 +82,35 @@ extension WorkoutStore {
         return performReverting({ routine.name = name }, revert: { routine.name = old })
     }
 
+    /// S19 で種目を選びに進む前に、ルーティンを用意する（初回は作成、選択画面から戻ったあとは名前を合わせる）。
+    /// 作成済みのルーティンを読み込めなかったときは、新しく作らずに失敗にする（二重作成を防ぐ）。
+    /// 作成済みのルーティンが見つからない（ほかで削除された）ときだけ作り直す。
+    func prepareRoutineForPick(existingId: UUID?, name: String,
+                               fetch: ((UUID) throws -> Routine?)? = nil) -> Result<Routine, RoutinePrepareError> {
+        guard Self.routineName(name) != nil else { return .failure(.invalidName) }
+        if let existingId {
+            let found: Routine?
+            do {
+                found = try (fetch ?? { try fetchRoutine(id: $0) })(existingId)
+            } catch {
+                return .failure(.loadFailed)
+            }
+            if let found {
+                return renameRoutineAndSave(found, to: name) ? .success(found) : .failure(.saveFailed)
+            }
+        }
+        return createRoutineAndSave(name: name).map { .success($0) } ?? .failure(.saveFailed)
+    }
+
+    /// S20 の入力（名前と目標セット）を保存する。名前が空なら名前は変えない。
+    /// 失敗したら false（画面の入力と、ルーティンへ反映した目標セットはそのまま残すので、再試行できる）。
+    func saveRoutineEdits(_ routine: Routine, name: String) -> Bool {
+        if let newName = Self.routineName(name), newName != routine.name {
+            guard renameRoutineAndSave(routine, to: newName) else { return false }
+        }
+        return save()
+    }
+
     /// コピー名（例: 宅トレ 全身 → 宅トレ 全身のコピー）。
     static func copyName(of name: String) -> String { "\(name)のコピー" }
 
@@ -226,5 +255,54 @@ extension WorkoutStore {
             target = session
         }
         return ok ? target : nil
+    }
+}
+
+/// S19 でルーティンを用意できなかった理由。
+enum RoutinePrepareError: Error, Equatable {
+    case invalidName
+    /// 作成済みのルーティンを読み込めなかった（新しくは作らない）。
+    case loadFailed
+    case saveFailed
+}
+
+/// S20 の目標セットの入力の検証。読めない・範囲外・非有限・整数でない値は nil（今の値を残す）。
+/// 大きな数を貼り付けても、型の変換で落ちないように文字列から直接読む。
+enum RoutineTargetInput {
+    static let maxWeightKg: Double = 9_999
+    static let maxReps = 9_999
+    static let maxKcal: Double = 99_999
+
+    /// 重さ（kg）。小数は2桁まで。
+    static func weight(_ text: String) -> Double? { decimal(text, max: maxWeightKg) }
+
+    /// 消費カロリー（kcal）。
+    static func kcal(_ text: String) -> Double? { decimal(text, max: maxKcal) }
+
+    /// 回数。整数だけ（「12.5」や「1e3」は読まない）。
+    static func reps(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed.allSatisfy(\.isASCII), trimmed.allSatisfy(\.isNumber),
+              trimmed.count <= String(maxReps).count, let value = Int(trimmed), value <= maxReps else { return nil }
+        return value
+    }
+
+    /// 表示用の文字列（整数ならそのまま、小数は2桁まで）。
+    static func text(_ value: Double) -> String {
+        guard value.isFinite else { return "0" }
+        let rounded = (value * 100).rounded() / 100
+        if rounded == rounded.rounded() { return String(Int(rounded)) }
+        return String(format: "%g", rounded)
+    }
+
+    private static func decimal(_ text: String, max: Double) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        // 数字と小数点だけ（「inf」「nan」「1e400」などは読まない）
+        guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }),
+              trimmed.filter({ $0 == "." }).count <= 1, trimmed.count <= 12,
+              let value = Double(trimmed), value.isFinite, value >= 0, value <= max else { return nil }
+        let fraction = trimmed.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first ?? ""
+        guard fraction.count <= 2 else { return nil }
+        return value
     }
 }
