@@ -38,7 +38,7 @@ extension AppRoute {
         case .sessionDetail(let sessionId):
             SessionDetailView(sessionId: sessionId)
         case .bodyRecord:
-            PendingScreen(title: "カラダ記録", screenId: "S03", stage: "段階4")
+            BodyRecordView()
         case .notificationSettings:
             PendingScreen(title: "通知設定", screenId: "S23", stage: "段階8")
         case .myPage:

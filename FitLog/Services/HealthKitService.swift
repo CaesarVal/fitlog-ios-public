@@ -84,6 +84,19 @@ final class HealthKitService: ObservableObject {
         }
     }
 
+    /// 指定日の全サンプル（体重・体脂肪率・除脂肪体重）を時刻順で返す（S03）。体脂肪率は % 単位に直す。
+    func fetchReadings(on day: Date) async -> [BodyReading] {
+        guard isAvailable else { return [] }
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: day)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
+        async let weight = samples(.bodyMass, unit: .gramUnit(with: .kilo), scale: 1, metric: .weight, start: start, end: end)
+        async let fat = samples(.bodyFatPercentage, unit: .percent(), scale: 100, metric: .bodyFat, start: start, end: end)
+        async let lean = samples(.leanBodyMass, unit: .gramUnit(with: .kilo), scale: 1, metric: .leanBodyMass, start: start, end: end)
+        let all = await weight + fat + lean
+        return all.sorted { $0.date < $1.date }
+    }
+
     /// ヘルスケアの変更を検知する（アプリ表示時＋バックグラウンド更新）。
     /// 2回目以降の呼び出しでは監視を増やさず、呼ぶ処理だけを差し替える。
     func startObserving(onChange: @escaping () -> Void) {
@@ -111,6 +124,31 @@ final class HealthKitService: ObservableObject {
     var observerCount: Int { observerQueries.count }
 
     // MARK: - Private
+
+    private func samples(
+        _ identifier: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        scale: Double,
+        metric: BodyMetric,
+        start: Date,
+        end: Date
+    ) async -> [BodyReading] {
+        guard let type = HKQuantityType.quantityType(forIdentifier: identifier) else { return [] }
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
+        let sort = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true)
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(
+                sampleType: type, predicate: predicate, limit: HKObjectQueryNoLimit,
+                sortDescriptors: [sort]
+            ) { _, samples, _ in
+                let readings = (samples as? [HKQuantitySample] ?? []).map {
+                    BodyReading(date: $0.startDate, metric: metric, value: $0.quantity.doubleValue(for: unit) * scale)
+                }
+                continuation.resume(returning: readings)
+            }
+            store.execute(query)
+        }
+    }
 
     private func latestQuantity(
         _ identifier: HKQuantityTypeIdentifier,
