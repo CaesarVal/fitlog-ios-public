@@ -1,0 +1,177 @@
+import Foundation
+import SwiftData
+
+/// S14 記録リストの種目1行（完了セットのある種目だけ）。
+struct CalendarExerciseRow: Identifiable {
+    var id: UUID { item.id }
+    let item: WorkoutExercise
+    /// 種目マスタ。消えていれば nil（部位フィルタ中は出さない）。
+    let exercise: Exercise?
+    /// 完了したセット（並び順）。
+    let sets: [WorkoutSet]
+
+    var part: BodyPart? { exercise?.category }
+    /// 右側の要約（例: 26kg x 10 4 1040kg）。
+    var summary: String { CalendarText.rowSummary(sets: sets, recordType: exercise?.recordType) }
+}
+
+/// S14 記録リストのトレーニング1回分。
+struct CalendarSessionEntry: Identifiable {
+    var id: UUID { session.id }
+    let session: WorkoutSession
+    let rows: [CalendarExerciseRow]
+
+    /// 見出しの時刻（開始していれば開始時刻）。
+    var time: Date { WorkoutStore.sortDate(of: session) }
+}
+
+/// S14 の1日分（その日の完了したトレーニング。時刻順）。
+struct CalendarDay: Identifiable {
+    var id: Date { day }
+    /// その日の0時。
+    let day: Date
+    let sessions: [CalendarSessionEntry]
+
+    /// その日に鍛えた部位（部位の定義順、重複なし）。カレンダーのドットに使う。
+    var bodyParts: [BodyPart] {
+        let parts = Set(sessions.flatMap(\.rows).compactMap(\.part))
+        return BodyPart.allCases.filter(parts.contains)
+    }
+}
+
+/// S14 の月サマリー。
+struct CalendarSummary: Equatable {
+    /// 実施日（記録のある日数）。
+    let days: Int
+    /// 種目数（記録リストの種目行の数。S25 の種目数と同じ数え方）。
+    let exercises: Int
+    /// 実施時間（記録のあるトレーニングの時間の合計、分）。
+    let minutes: Int
+}
+
+/// S14 カレンダー（タブ）の1か月分（SPEC.md §3 S14）。
+struct CalendarMonth {
+    /// その月の1日0時。
+    let month: Date
+    /// 記録のある日（新しい順。記録リストの並び）。
+    let days: [CalendarDay]
+
+    var summary: CalendarSummary {
+        let sessions = days.flatMap(\.sessions)
+        return CalendarSummary(days: days.count,
+                               exercises: sessions.reduce(0) { $0 + $1.rows.count },
+                               minutes: sessions.reduce(0) { $0 + $1.session.durationMinutes })
+    }
+
+    /// 日（0時）ごとの部位ドット。
+    var bodyPartsByDay: [Date: [BodyPart]] {
+        Dictionary(uniqueKeysWithValues: days.map { ($0.day, $0.bodyParts) })
+    }
+}
+
+extension WorkoutStore {
+
+    /// その月（date を含む月）の記録。完了したトレーニングのうち、完了セットのある種目だけを数える。
+    /// 部位フィルタ（part）を指定したら、その部位の種目だけにし、ドット・記録リスト・月サマリーをすべて絞り込む
+    /// （実施時間は、その部位の種目を含むトレーニングの時間）。トレーニングの日はセッションの記録日（S25 と同じ）。
+    func calendarMonth(containing date: Date, part: BodyPart? = nil, calendar: Calendar = .current) throws -> CalendarMonth {
+        let month = CalendarText.monthStart(of: date, calendar: calendar)
+        guard let next = calendar.date(byAdding: .month, value: 1, to: month) else {
+            return CalendarMonth(month: month, days: [])
+        }
+        let sessions = try context.fetch(FetchDescriptor<WorkoutSession>(
+            predicate: #Predicate { $0.date >= month && $0.date < next }
+        ))
+            .filter { $0.status == .completed }
+            .sorted { Self.sortDate(of: $0) < Self.sortDate(of: $1) }
+
+        var byDay: [Date: [CalendarSessionEntry]] = [:]
+        for session in sessions {
+            var rows: [CalendarExerciseRow] = []
+            for item in try fetchExercises(sessionId: session.id) {
+                let done = try fetchSets(of: item).filter(\.isCompleted)
+                guard !done.isEmpty else { continue }
+                let master = try fetchExercise(id: item.exerciseId)
+                if let part, master?.category != part { continue }
+                rows.append(CalendarExerciseRow(item: item, exercise: master, sets: done))
+            }
+            guard !rows.isEmpty else { continue }
+            byDay[calendar.startOfDay(for: session.date), default: []].append(CalendarSessionEntry(session: session, rows: rows))
+        }
+        let days = byDay.map { CalendarDay(day: $0.key, sessions: $0.value) }.sorted { $0.day > $1.day }
+        return CalendarMonth(month: month, days: days)
+    }
+}
+
+/// S14 の表示文字列とカレンダーの並び。
+enum CalendarText {
+    /// その月の1日0時。
+    static func monthStart(of date: Date, calendar: Calendar = .current) -> Date {
+        calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? calendar.startOfDay(for: date)
+    }
+
+    /// 前月・翌月（value か月ずらした月の1日）。
+    static func shift(_ month: Date, by value: Int, calendar: Calendar = .current) -> Date {
+        calendar.date(byAdding: .month, value: value, to: monthStart(of: month, calendar: calendar)) ?? month
+    }
+
+    /// 見出し（例: 2026年12月）。
+    static func monthTitle(_ month: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month], from: month)
+        return "\(c.year ?? 0)年\(c.month ?? 0)月"
+    }
+
+    /// 日曜始まりのマス（先頭の空白は nil）。
+    static func gridDays(of month: Date, calendar: Calendar = .current) -> [Date?] {
+        let first = monthStart(of: month, calendar: calendar)
+        guard let range = calendar.range(of: .day, in: .month, for: first) else { return [] }
+        let weekday = calendar.component(.weekday, from: first)   // 1 = 日曜
+        var days: [Date?] = Array(repeating: nil, count: weekday - 1)
+        for offset in 0..<range.count {
+            days.append(calendar.date(byAdding: .day, value: offset, to: first))
+        }
+        return days
+    }
+
+    /// 記録リストの日付見出し（例: 2026年 12月 3日（木））。
+    static func dayHeading(_ day: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day, .weekday], from: day)
+        let weekdays = ["日", "月", "火", "水", "木", "金", "土"]
+        return "\(c.year ?? 0)年 \(c.month ?? 0)月 \(c.day ?? 0)日（\(weekdays[((c.weekday ?? 1) - 1) % 7])）"
+    }
+
+    /// 時刻（例: 16:59）。
+    static func time(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    /// 実施時間（例: 2 h 40 m、40 m）。
+    static func duration(minutes: Int) -> String {
+        let value = max(0, minutes)
+        return value >= 60 ? "\(value / 60) h \(value % 60) m" : "\(value) m"
+    }
+
+    /// 種目行の要約（完了セットから）。
+    /// - 筋トレ: 代表重量kg x 回数 セット数 総ボリュームkg。代表は最も重いセット（同じ重量なら回数が多い方。本人決定）
+    /// - 有酸素（時間／kcal）: 合計時間 セット数 合計kcal（本人決定）
+    /// - 時間のみ: 合計時間 セット数／回数のみ: 最も多い回数 セット数
+    static func rowSummary(sets: [WorkoutSet], recordType: RecordType?) -> String {
+        let count = sets.count
+        switch recordType ?? .weightReps {
+        case .weightReps:
+            guard let top = sets.max(by: { ($0.weightKg, $0.reps) < ($1.weightKg, $1.reps) }) else { return "" }
+            let volume = Calculations.exerciseVolume(sets: sets.map { ($0.weightKg, $0.reps, $0.isCompleted) })
+            return "\(Calculations.formatKg(top.weightKg))kg x \(top.reps) \(count) \(Calculations.formatKg(volume))kg"
+        case .timeKcal:
+            let seconds = sets.reduce(0) { $0 + $1.durationSec }
+            let kcal = sets.reduce(0) { $0 + $1.kcal }
+            return "\(TimeFormat.hoursMinutesSeconds(seconds)) \(count)セット \(NumberText.trimmed(kcal, fractionDigits: 0))kcal"
+        case .timeOnly:
+            let seconds = sets.reduce(0) { $0 + $1.durationSec }
+            return "\(TimeFormat.hoursMinutesSeconds(seconds)) \(count)セット"
+        case .repsOnly:
+            return "\(sets.map(\.reps).max() ?? 0)回 \(count)セット"
+        }
+    }
+}
