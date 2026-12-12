@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UserNotifications
 
 @main
 struct FitLogApp: App {
@@ -28,6 +29,8 @@ struct FitLogApp: App {
         let context = ModelContext(container)
         CatalogSeed.seedIfNeeded(context: context)
         DefaultsSeed.seedIfNeeded(context: context)
+        // アプリを開いている間も休憩終了の通知を出す
+        UNUserNotificationCenter.current().delegate = ForegroundNotificationDelegate.shared
     }
 
     var body: some Scene {

@@ -11,6 +11,7 @@ struct SessionEditorView: View {
     @Query private var sessions: [WorkoutSession]
     @Query(sort: \WorkoutExercise.order) private var allItems: [WorkoutExercise]
     @State private var restTimer = RestTimer()
+    private let notifier = RestNotifier()
     @State private var confirmDeleteAll = false
     @State private var saveError: String?
     @State private var otherActiveId: UUID?
@@ -49,7 +50,7 @@ struct SessionEditorView: View {
                                     saveError = "種目を削除できませんでした。もう一度お試しください。"
                                 }
                             },
-                            onCompleteSet: { restTimer.start(seconds: item.restSec) },
+                            onCompleteSet: { startRest(for: item) },
                             onSaveFailed: { saveError = $0 }
                         )
                     }
@@ -77,6 +78,8 @@ struct SessionEditorView: View {
                     saveError = "記録を削除できませんでした。もう一度お試しください。"
                     return
                 }
+                restTimer.stop()
+                notifier.cancel()
                 navigator.pop()
             }
             Button("キャンセル", role: .cancel) {}
@@ -97,6 +100,15 @@ struct SessionEditorView: View {
             Text("同時に2つのトレーニングは開始できません。実施中の記録を終えてから開始してください。")
         }
         .environment(validation)
+    }
+
+    /// セットを完了したら休憩を始め、終わる時刻に通知を予約する（SPEC.md §8、S23）。
+    private func startRest(for item: WorkoutExercise) {
+        restTimer.start(seconds: item.restSec)
+        let name = try? store.fetchExercise(id: item.exerciseId)?.name
+        let enabled = store.restTimerNotificationEnabled()
+        let seconds = item.restSec
+        Task { await notifier.schedule(seconds: seconds, exerciseName: name, enabled: enabled) }
     }
 
     // MARK: - 下部バー
@@ -139,6 +151,7 @@ struct SessionEditorView: View {
                         return
                     }
                     restTimer.stop()
+                    notifier.cancel()
                     navigator.showDetail(sessionId: session.id)
                 }
             }
@@ -224,6 +237,8 @@ private struct WorkoutExerciseBlock: View {
     @Query private var masters: [Exercise]
     @State private var confirmDelete = false
     @State private var showRecent = false
+    @State private var showDetail = false
+    @State private var showMenu = false
     /// 前回メモ（例: 26.11.18（水）／高さ19）。メモ欄が空のときに欄内に出す。
     @State private var previousMemo: String?
 
@@ -296,6 +311,13 @@ private struct WorkoutExerciseBlock: View {
             RecentRecordSheet(item: item, exerciseName: exercise?.name ?? "種目")
                 .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showDetail) {
+            if let exercise { ExerciseDetailSheet(exercise: exercise) }
+        }
+        .sheet(isPresented: $showMenu) {
+            ExerciseMenuSheet(item: item, exerciseName: exercise?.name ?? "種目", category: exercise?.category)
+                .presentationDetents([.medium, .large])
+        }
         .onAppear(perform: loadPreviousMemo)
     }
 
@@ -310,9 +332,12 @@ private struct WorkoutExerciseBlock: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            // (i) S10 種目詳細（段階6で実装）
-            Image(systemName: "info.circle")
-                .foregroundStyle(Theme.subtext)
+            Button { showDetail = true } label: {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(Theme.subtext)
+            }
+            .disabled(exercise == nil)
+            .accessibilityLabel("種目の詳細")
             if let exercise {
                 Text(exercise.category.tagCharacter)
                     .font(.caption.bold())
@@ -320,18 +345,28 @@ private struct WorkoutExerciseBlock: View {
                     .frame(width: 24, height: 24)
                     .background(exercise.category.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
             }
-            Text(exercise?.name ?? "（不明な種目）")
-                .font(.headline)
-                .foregroundStyle(Theme.text)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(exercise?.name ?? "（不明な種目）")
+                    .font(.headline)
+                    .foregroundStyle(Theme.text)
+                if item.supersetGroupId != nil {
+                    Label("スーパーセット", systemImage: "link")
+                        .font(.caption2.bold())
+                        .foregroundStyle(Theme.primary)
+                }
+            }
             Spacer()
             Button { confirmDelete = true } label: {
                 Image(systemName: "trash")
                     .foregroundStyle(Theme.subtext)
             }
             .accessibilityLabel("種目を削除")
-            // 「…」S11 種目メニュー（段階6で実装）
-            Image(systemName: "ellipsis")
-                .foregroundStyle(Theme.subtext.opacity(0.5))
+            Button { showMenu = true } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(Theme.subtext)
+                    .frame(width: 28, height: 28)
+            }
+            .accessibilityLabel("種目メニュー")
         }
     }
 }
