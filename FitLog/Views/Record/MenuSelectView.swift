@@ -19,6 +19,7 @@ struct MenuSelectView: View {
     @State private var selection: [UUID] = []
     @State private var usageCounts: [UUID: Int] = [:]
     @State private var saveFailed = false
+    @State private var showCreate = false
 
     private var filtered: [Exercise] {
         MenuFilter.apply(exercises, search: searchText, category: selectedCategory, favoritesOnly: favoritesOnly)
@@ -115,16 +116,20 @@ struct MenuSelectView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 12) {
-            // 自作種目の作成は段階7（S15）で実装する
-            Button {} label: {
+            // 自作種目を作成する（S15 と同じフォーム）。作った種目は選択に加える
+            Button { showCreate = true } label: {
                 Text("新規")
                     .font(.subheadline.bold())
                     .frame(width: 88, height: 48)
                     .foregroundStyle(Theme.primary)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.primary, lineWidth: 1.5))
             }
-            .disabled(true)
-            .opacity(0.5)
+            .accessibilityLabel("自作種目を作成")
+            .sheet(isPresented: $showCreate) {
+                CustomExerciseForm(mode: .create) { created in
+                    if !selection.contains(created.id) { selection.append(created.id) }
+                }
+            }
 
             Button(action: addSelected) {
                 Text(selection.isEmpty ? "メニューを追加する" : "メニューを追加する（\(selection.count)）")
