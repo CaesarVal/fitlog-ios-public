@@ -1,0 +1,39 @@
+import SwiftUI
+import SwiftData
+
+@main
+struct FitLogApp: App {
+    let container: ModelContainer
+
+    init() {
+        do {
+            container = try ModelContainer(for:
+                Exercise.self,
+                WorkoutSession.self,
+                WorkoutExercise.self,
+                WorkoutSet.self,
+                Routine.self,
+                RoutineExercise.self,
+                UserProfile.self,
+                GoalSettings.self,
+                BodyPartRestSetting.self,
+                DashboardCardSetting.self,
+                NotificationSetting.self,
+                DayPhase.self
+            )
+        } catch {
+            fatalError("ModelContainer の初期化に失敗しました: \(error)")
+        }
+        // 初回起動時のシード投入（種目カタログ＋デフォルト設定）。
+        let context = ModelContext(container)
+        CatalogSeed.seedIfNeeded(context: context)
+        DefaultsSeed.seedIfNeeded(context: context)
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+        }
+        .modelContainer(container)
+    }
+}

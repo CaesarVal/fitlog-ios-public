@@ -1,0 +1,143 @@
+import SwiftUI
+
+/// ホームから開く画面の行き先（SPEC.md §2）。
+/// `NavigationStack(path:)` に積む値で、同じ行き先はカレンダーの FAB からも使う。
+enum AppRoute: Hashable {
+    /// S25 日別記録ビュー（FAB「本日の記録を見る」。§3 S25【確】）
+    case dailyRecords(day: Date)
+    /// S04 種目追加ハブ（FAB「トレーニングを記録」）
+    case addTraining(day: Date)
+    /// S06 メニューから選択
+    case menuSelect(day: Date)
+    /// S08 トレーニング編集（予定）／S09 実施中。セッションの状態で出し分ける。
+    /// 実施中のセッションがあるときは FAB からここへ戻る（§5 中断復帰）
+    case workout(sessionId: UUID)
+    /// S13 記録詳細（終了後。S25 のカードの ＞ からも開く）
+    case sessionDetail(sessionId: UUID)
+    /// S03 カラダ記録（FAB「カラダを記録」。HealthKit の値を表示）
+    case bodyRecord
+    /// S23 通知設定（ホームのベル。§3 S01）
+    case notificationSettings
+    /// S18 マイページ（ホームのプロフィールアイコン）
+    case myPage
+}
+
+extension AppRoute {
+    /// 行き先の画面。まだ実装していない画面は仮表示にする。
+    @ViewBuilder
+    var destination: some View {
+        switch self {
+        case .dailyRecords(let day):
+            DailyRecordsView(initialDay: day)
+        case .addTraining(let day):
+            AddTrainingHubView(day: day)
+        case .menuSelect(let day):
+            MenuSelectView(day: day)
+        case .workout(let sessionId):
+            SessionEditorView(sessionId: sessionId)
+        case .sessionDetail(let sessionId):
+            SessionDetailView(sessionId: sessionId)
+        case .bodyRecord:
+            PendingScreen(title: "カラダ記録", screenId: "S03", stage: "段階4")
+        case .notificationSettings:
+            PendingScreen(title: "通知設定", screenId: "S23", stage: "段階8")
+        case .myPage:
+            PendingScreen(title: "マイページ", screenId: "S18", stage: "段階8")
+        }
+    }
+
+    /// 「12月12日 トレーニング」のような見出し。
+    static func dayTitle(_ day: Date, suffix: String) -> String {
+        let calendar = Calendar(identifier: .gregorian)
+        let month = calendar.component(.month, from: day)
+        let date = calendar.component(.day, from: day)
+        return "\(month)月\(date)日\(suffix)"
+    }
+}
+
+/// まだ実装していない画面の仮表示。
+struct PendingScreen: View {
+    let title: String
+    let screenId: String
+    let stage: String
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "hammer")
+                .font(.largeTitle)
+                .foregroundStyle(Theme.accent)
+            Text("\(screenId) は\(stage)で実装します。")
+                .font(.subheadline)
+                .foregroundStyle(Theme.subtext)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 画面遷移の状態。ホームの NavigationStack が持ち、行き先の画面から環境値で使う。
+@Observable
+final class AppNavigator {
+    var path: [AppRoute] = []
+
+    /// 画面を積む。
+    func push(_ route: AppRoute) {
+        path.append(route)
+    }
+
+    /// 種目の追加が終わったら、S04/S05/S06/S07 を閉じてトレーニング編集へ進む。
+    /// 戻るボタンで選択画面に戻らないようにするため。
+    func showWorkout(sessionId: UUID) {
+        while let last = path.last, last.isPicker {
+            path.removeLast()
+        }
+        path.append(.workout(sessionId: sessionId))
+    }
+
+    /// トレーニングを終えたら、編集画面を記録詳細（S13）に置き換える。
+    func showDetail(sessionId: UUID) {
+        if let last = path.last, case .workout = last {
+            path.removeLast()
+        }
+        path.append(.sessionDetail(sessionId: sessionId))
+    }
+
+    /// 1つ前の画面へ戻る。
+    func pop() {
+        if !path.isEmpty { path.removeLast() }
+    }
+}
+
+extension AppRoute {
+    /// 種目を選ぶ途中の画面（S04 とその先の選択画面）。
+    var isPicker: Bool {
+        switch self {
+        case .addTraining, .menuSelect: return true
+        default: return false
+        }
+    }
+}
+
+/// 起動時の中断復帰（SPEC.md §5）。実施中のセッションがあれば S09 を開く。
+enum ResumeRule {
+    static func route(activeSessionId: UUID?) -> AppRoute? {
+        activeSessionId.map { .workout(sessionId: $0) }
+    }
+
+    /// 取得の結果から決める。取得に失敗したら .failed（再試行を促す。新しい記録へは進まない）。
+    static func decide(_ result: Result<UUID?, Error>) -> ResumeDecision {
+        switch result {
+        case .success(let id): return route(activeSessionId: id).map(ResumeDecision.open) ?? .none
+        case .failure: return .failed
+        }
+    }
+}
+
+/// 中断復帰・FAB の行き先の判断。
+enum ResumeDecision: Equatable {
+    case open(AppRoute)
+    case none
+    case failed
+}

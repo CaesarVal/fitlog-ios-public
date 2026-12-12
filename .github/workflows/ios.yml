@@ -1,0 +1,63 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: Build and Test
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Build (generic iOS device)
+        run: |
+          xcodebuild build \
+            -project FitLog.xcodeproj \
+            -scheme FitLog \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: List available simulators
+        run: |
+          xcrun simctl list devices available || true
+
+      - name: Test (iOS Simulator)
+        run: |
+          xcodebuild test \
+            -project FitLog.xcodeproj \
+            -scheme FitLog \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Archive unsigned (.app for AltStore sideloading)
+        run: |
+          xcodebuild archive \
+            -project FitLog.xcodeproj \
+            -scheme FitLog \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/FitLog.xcarchive \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/FitLog.xcarchive/Products/Applications/FitLog.app Payload/
+          zip -r FitLog-unsigned.ipa Payload
+          ls -lh FitLog-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FitLog-unsigned
+          path: FitLog-unsigned.ipa
+          if-no-files-found: error
