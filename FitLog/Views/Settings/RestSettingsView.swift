@@ -79,11 +79,9 @@ struct RestSettingsView: View {
         }
     }
 
-    /// 日数を選ぶと、その日数で表示にする（非表示だった部位も表示に戻る）。
+    /// 日数を選ぶと、その日数で表示にする（非表示だった部位も表示に戻る）。日数と表示は1つの操作としてまとめて保存する。
     private func choose(_ days: Int, for setting: BodyPartRestSetting) {
-        let okDays = store.setRestDaysAndSave(setting, days: days)
-        let okVisible = setting.isVisible || store.setRestVisibleAndSave(setting, visible: true)
-        if !(okDays && okVisible) { saveFailed = true }
+        if !store.setRestDaysShownAndSave(setting, days: days) { saveFailed = true }
     }
 
     private func move(from source: IndexSet, to destination: Int) {

@@ -110,9 +110,13 @@ extension WorkoutStore {
     /// 最終実施日は、その部位の種目で完了したセットがあるセッションの記録日（S25 のドットと同じ数え方）。
     func restRings(today: Date = Date(), calendar: Calendar = .current) throws -> [RestRingItem] {
         let saved = try context.fetch(FetchDescriptor<BodyPartRestSetting>())
-        let settings: [(part: BodyPart, restDays: Int, isVisible: Bool)] = saved.isEmpty
-            ? Self.defaultRestSettings
-            : saved.sorted { $0.order < $1.order }.map { ($0.bodyPart, $0.restDays, $0.isVisible) }
+        // 設定画面（S21）と同じ規則で部位を一意にする（重なった行は使わない。元データは消さない）。
+        // 足りない部位は、設定画面が補うのと同じ初期値で末尾に並べる。
+        let kept = RestSettingsRule.canonical(saved).kept
+        let present = Set(kept.map(\.bodyPart))
+        let settings: [(part: BodyPart, restDays: Int, isVisible: Bool)] =
+            kept.map { ($0.bodyPart, $0.restDays, $0.isVisible) }
+            + Self.defaultRestSettings.filter { !present.contains($0.part) }
         let lastDates = try lastTrainedDates()
         return settings.filter(\.isVisible).map { setting in
             RestRingItem(

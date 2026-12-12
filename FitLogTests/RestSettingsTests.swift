@@ -152,4 +152,68 @@ final class RestSettingsTests: XCTestCase {
         XCTAssertEqual(try store.restRings(today: day(13), calendar: calendar).first { $0.part == .chest }?.label, "目標達成")
         XCTAssertEqual(try store.restRings(today: day(14), calendar: calendar).first { $0.part == .chest }?.label, "超過1日")
     }
+
+    // MARK: - レビュー対応（c643500）
+
+    /// 非表示の部位に日数を選ぶと、日数と表示をまとめて保存する。失敗したら両方を元に戻す（片方だけ反映されない）。
+    func testDaysAndVisibilitySavedTogether() throws {
+        let cardio = try XCTUnwrap(store.restSettings().first { $0.bodyPart == .cardio })
+        XCTAssertFalse(cardio.isVisible)
+
+        XCTAssertFalse(failingSecondSave().setRestDaysShownAndSave(cardio, days: 4))
+        XCTAssertEqual(cardio.restDays, 1)
+        XCTAssertFalse(cardio.isVisible)
+
+        XCTAssertFalse(store.setRestDaysShownAndSave(cardio, days: 0))   // 範囲外は何も変えない
+        XCTAssertFalse(cardio.isVisible)
+
+        XCTAssertTrue(store.setRestDaysShownAndSave(cardio, days: 4))
+        XCTAssertEqual(cardio.restDays, 4)
+        XCTAssertTrue(cardio.isVisible)
+    }
+
+    /// 同じ部位の行が重なっていても、ホームの休息リングは設定画面と同じ規則で部位を一意にする。
+    /// 重なった行は消さない。非表示にした部位が重なった行から出てこない。
+    func testHomeRingsUseSameUniqueRule() throws {
+        context.insert(BodyPartRestSetting(bodyPart: .chest, restDays: 2, isVisible: false, order: 0))
+        context.insert(BodyPartRestSetting(bodyPart: .back, restDays: 1, isVisible: true, order: 1))
+        context.insert(BodyPartRestSetting(bodyPart: .chest, restDays: 5, isVisible: true, order: 2))   // 重なった行
+        store.save()
+
+        let settings = try store.restSettings()
+        XCTAssertEqual(settings.filter { $0.bodyPart == .chest }.count, 1)
+        XCTAssertFalse(settings.first { $0.bodyPart == .chest }!.isVisible)
+
+        let rings = try store.restRings(today: day(11), calendar: calendar)
+        XCTAssertFalse(rings.contains { $0.part == .chest })           // 非表示の胸が重なった行から再び出ない
+        XCTAssertEqual(Set(rings.map(\.id)).count, rings.count)       // 同じ ID が並ばない
+        XCTAssertEqual(rings.first?.part, .back)
+        // 足りない部位は設定画面と同じ初期値で並ぶ（設定画面を開いて補った後と同じ結果）
+        XCTAssertEqual(rings.map(\.part), [.back, .shoulder, .biceps, .triceps, .legs, .abs])
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<BodyPartRestSetting>()), 11)   // 重なった行も残っている
+    }
+
+    /// 並べ替えた後も、部位を一意にする規則で選ばれる行は変わらない（重なった行は後ろへ回す）。
+    func testMoveKeepsCanonicalRowsAfterReorder() throws {
+        context.insert(BodyPartRestSetting(bodyPart: .chest, restDays: 2, isVisible: false, order: 0))
+        context.insert(BodyPartRestSetting(bodyPart: .back, restDays: 1, isVisible: true, order: 1))
+        context.insert(BodyPartRestSetting(bodyPart: .chest, restDays: 5, isVisible: true, order: 2))   // 重なった行
+        store.save()
+
+        let settings = try store.restSettings()
+        let chestId = try XCTUnwrap(settings.first { $0.bodyPart == .chest }).id
+        // 胸を末尾へ（振り直すと、重なった行の古い順番 2 より後ろになる）
+        XCTAssertTrue(store.moveRestSettingsAndSave(settings, from: [0], to: settings.count))
+
+        let after = try store.restSettings()
+        XCTAssertEqual(after.last?.bodyPart, .chest)
+        XCTAssertEqual(after.first { $0.bodyPart == .chest }?.id, chestId)   // 選ばれる行は変わらない
+        XCTAssertFalse(after.first { $0.bodyPart == .chest }!.isVisible)
+        XCTAssertEqual(after.map(\.order), Array(0..<10))
+        let rings = try store.restRings(today: day(11), calendar: calendar)
+        XCTAssertFalse(rings.contains { $0.part == .chest })
+        XCTAssertEqual(Set(rings.map(\.id)).count, rings.count)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<BodyPartRestSetting>()), 11)
+    }
 }
+
