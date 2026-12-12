@@ -15,7 +15,16 @@ struct CustomExerciseForm: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = CustomExerciseDraft.blank
     @State private var metsText = "4"
+    /// METs 欄を書き換えたか（書き換えていなければ元の値を丸めずに保つ）。
+    @State private var metsEdited = false
+    /// 開いたときの METs（丸めない元の値）と、その表示。
+    @State private var originalMets: Double = 4
+    @State private var originalMetsText = "4"
     @State private var recordTypeLocked = false
+    /// 記録の件数（カテゴリー変更の影響の説明に使う）。
+    @State private var recordCount = 0
+    /// 保存前に確かめる影響（カテゴリー変更で過去の表示が変わる）。
+    @State private var pendingImpacts: [CustomExerciseEditImpact] = []
     /// 記録方式を変えて別の種目として作る（編集中の種目はそのまま）。
     @State private var creatingVariant = false
     @State private var errorMessage: String?
@@ -33,6 +42,15 @@ struct CustomExerciseForm: View {
                     TextField("種目名", text: $draft.name)
                     Picker("カテゴリー", selection: $draft.category) {
                         ForEach(BodyPart.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    if let exercise = editing, recordCount > 0, draft.category != exercise.category {
+                        // 保存前に影響が分かるように、変えた時点で説明を出す
+                        Text(CustomExerciseEditImpact.categoryChangesHistory(
+                            from: exercise.category, to: draft.category, records: recordCount).message)
+                            .font(.caption)
+                            .foregroundStyle(Theme.restOver)
+                        Button("別の種目として作成") { startVariant() }
+                            .font(.caption.bold())
                     }
                     Picker("ツール", selection: $draft.tool) {
                         ForEach(ExerciseTool.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -60,7 +78,11 @@ struct CustomExerciseForm: View {
                     TextField("METs", text: $metsText)
                         .keyboardType(.decimalPad)
                         .onChange(of: metsText) { _, text in
-                            if let value = Double(text.replacingOccurrences(of: ",", with: ".")) { draft.mets = value }
+                            // 開いたときの表示のままなら書き換えていない（元の値を丸めずに保つ）
+                            metsEdited = text != originalMetsText
+                            if let value = MetsInput.resolve(original: originalMets, text: text, edited: metsEdited) {
+                                draft.mets = value
+                            }
                         }
                     Picker("休憩時間", selection: $draft.defaultRestSec) {
                         ForEach(RestOptions.seconds, id: \.self) { seconds in
@@ -83,7 +105,7 @@ struct CustomExerciseForm: View {
                     Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: save)
+                    Button("保存") { save(confirmed: false) }
                         .disabled(draft.problem != nil || Double(metsText.replacingOccurrences(of: ",", with: ".")) == nil)
                 }
             }
@@ -92,6 +114,20 @@ struct CustomExerciseForm: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(errorMessage ?? "")
+            }
+            .confirmationDialog("過去の記録の表示も変わります", isPresented: Binding(
+                get: { !pendingImpacts.isEmpty }, set: { if !$0 { pendingImpacts = [] } }), titleVisibility: .visible) {
+                Button("このまま保存する") {
+                    pendingImpacts = []
+                    save(confirmed: true)
+                }
+                Button("別の種目として作成") {
+                    pendingImpacts = []
+                    startVariant()
+                }
+                Button("キャンセル", role: .cancel) {}
+            } message: {
+                Text(pendingImpacts.map(\.message).joined(separator: "\n"))
             }
             .onAppear(perform: load)
         }
@@ -107,8 +143,13 @@ struct CustomExerciseForm: View {
         didLoad = true
         if case .edit(let exercise) = mode {
             draft = CustomExerciseDraft(exercise)
-            metsText = NumberText.trimmed(exercise.mets, fractionDigits: 1)
-            recordTypeLocked = (try? WorkoutStore(context: modelContext).isRecordTypeLocked(exercise)) ?? true
+            originalMets = exercise.mets
+            originalMetsText = MetsInput.text(exercise.mets)
+            metsText = originalMetsText
+            metsEdited = false
+            let store = WorkoutStore(context: modelContext)
+            recordTypeLocked = (try? store.isRecordTypeLocked(exercise)) ?? true
+            recordCount = (try? store.recordCount(of: exercise)) ?? 0
         }
     }
 
@@ -116,9 +157,17 @@ struct CustomExerciseForm: View {
         creatingVariant = true
     }
 
-    private func save() {
+    /// 保存する。過去の表示が変わる編集は、確かめてから（confirmed）保存する。
+    private func save(confirmed: Bool) {
         let store = WorkoutStore(context: modelContext)
         if let exercise = editing {
+            if !confirmed {
+                let impacts = (try? store.editImpacts(of: exercise, with: draft)) ?? []
+                if !impacts.isEmpty {
+                    pendingImpacts = impacts
+                    return
+                }
+            }
             switch store.updateCustomExerciseAndSave(exercise, with: draft) {
             case .updated:
                 onSaved(exercise)

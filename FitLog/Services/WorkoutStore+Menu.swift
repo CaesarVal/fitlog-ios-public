@@ -78,6 +78,35 @@ enum CustomExerciseUpdate: Equatable {
     case saveFailed
 }
 
+/// 自作種目の編集が過去の表示に与える影響（保存前に説明する）。
+enum CustomExerciseEditImpact: Equatable {
+    /// 記録のある種目のカテゴリー（部位）を変えると、過去の記録もその部位として数え直される
+    /// （カレンダーの部位ドット・部位フィルタ・月の集計、ホームの休息リングなど）。
+    case categoryChangesHistory(from: BodyPart, to: BodyPart, records: Int)
+
+    /// 保存前に出す説明。
+    var message: String {
+        switch self {
+        case let .categoryChangesHistory(from, to, records):
+            return "この種目には記録が\(records)件あります。カテゴリーを「\(from.displayName)」から「\(to.displayName)」に変えると、"
+                + "過去の記録も「\(to.displayName)」として数え直されます（カレンダーの部位ドット・部位の絞り込み・月の集計、ホームの休息リングなど）。"
+                + "過去の表示をそのまま残したいときは、「別の種目として作成」で新しい種目を作ってください。"
+        }
+    }
+}
+
+/// METs の入力。開いたときの値は丸めずに保ち、ユーザーが書き換えたときだけ入力を読む（改名だけで値が変わらない）。
+enum MetsInput {
+    /// 表示用（小数第4位まで、末尾の0は付けない。例: 4.25 → "4.25"、6 → "6"）。
+    static func text(_ value: Double) -> String { NumberText.trimmed(value, fractionDigits: 4) }
+
+    /// 保存に使う値。書き換えていなければ元の値をそのまま、書き換えていれば入力を読む（読めなければ nil）。
+    static func resolve(original: Double, text: String, edited: Bool) -> Double? {
+        guard edited else { return original }
+        return Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
+    }
+}
+
 /// S15 メニュー（SPEC.md §3 S15、本人確定の A案）。
 /// - 編集できるのは自作種目だけ。標準種目はお気に入り・非表示・自作へのコピーができる
 /// - 記録やルーティンで使われている種目の記録方式は固定。変えるときは別の種目として作る（過去の記録を守る）
@@ -90,6 +119,19 @@ extension WorkoutStore {
         if inWorkouts > 0 { return true }
         let inRoutines = try context.fetchCount(FetchDescriptor<RoutineExercise>(predicate: #Predicate { $0.exerciseId == id }))
         return inRoutines > 0
+    }
+
+    /// 種目を使ったトレーニングの記録の件数（ルーティンは含めない）。
+    func recordCount(of exercise: Exercise) throws -> Int {
+        let id = exercise.id
+        return try context.fetchCount(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == id }))
+    }
+
+    /// 自作種目を draft で保存したときの、過去の表示への影響（なければ空）。
+    func editImpacts(of exercise: Exercise, with draft: CustomExerciseDraft) throws -> [CustomExerciseEditImpact] {
+        guard exercise.isCustom, draft.category != exercise.category else { return [] }
+        let records = try recordCount(of: exercise)
+        return records > 0 ? [.categoryChangesHistory(from: exercise.category, to: draft.category, records: records)] : []
     }
 
     /// 自作種目を作って保存する（メニューの末尾）。入力が正しくない・保存に失敗したら nil。

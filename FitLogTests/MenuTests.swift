@@ -196,4 +196,76 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(MenuListFilter.all.apply(all, search: "", category: .legs).isEmpty)
         XCTAssertTrue(MenuFilter.apply(all, search: "", category: nil, favoritesOnly: false).allSatisfy { !$0.isHidden })
     }
+
+    // MARK: - レビュー対応（c5c4ed3）
+
+    /// 記録のある自作種目のカテゴリーを変えるときは、過去の表示が変わることを保存前に説明する（記録がなければ出さない）。
+    func testCategoryChangeImpactIsExplained() throws {
+        let custom = try XCTUnwrap(store.createCustomExerciseAndSave(draft()))
+        var toBack = draft(); toBack.category = .back
+        XCTAssertTrue(try store.editImpacts(of: custom, with: toBack).isEmpty)   // まだ記録がない
+
+        let routine = try XCTUnwrap(store.createRoutineAndSave(name: "胸"))
+        XCTAssertTrue(store.addExercisesToRoutineAndSave([custom], routineId: routine.id))
+        XCTAssertTrue(try store.editImpacts(of: custom, with: toBack).isEmpty)   // ルーティンだけなら過去の記録は変わらない
+
+        for _ in 0..<2 {
+            let session = store.makeSession()
+            _ = try store.addExercise(custom, to: session)
+        }
+        store.save()
+        let impacts = try store.editImpacts(of: custom, with: toBack)
+        XCTAssertEqual(impacts, [.categoryChangesHistory(from: .chest, to: .back, records: 2)])
+        let message = impacts[0].message
+        XCTAssertTrue(message.contains("記録が2件"))
+        XCTAssertTrue(message.contains("「胸」から「背中」"))
+        XCTAssertTrue(message.contains("別の種目として作成"))
+        XCTAssertTrue(try store.editImpacts(of: custom, with: draft("改名だけ")).isEmpty)   // カテゴリーが同じなら出さない
+    }
+
+    /// 説明のうえで保存すれば編集できる（過去の記録も新しい部位で数える）。別の種目として作れば過去の表示はそのまま。
+    func testCategoryChangeSaveOrVariant() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let day = calendar.date(from: DateComponents(year: 2026, month: 12, day: 3, hour: 18))!
+        let custom = try XCTUnwrap(store.createCustomExerciseAndSave(draft()))
+        let session = store.makeSession(on: day)
+        let item = try store.addExercise(custom, to: session)
+        try store.fetchSets(of: item)[0].setCompleted(true)
+        store.save()
+
+        // 別の種目として作る：元の種目と過去の部位はそのまま
+        var variant = draft("ケーブルロウ"); variant.category = .back
+        let created = try XCTUnwrap(store.createCustomExerciseAndSave(variant))
+        XCTAssertEqual(custom.category, .chest)
+        XCTAssertEqual(try store.bodyParts(on: day, calendar: calendar), [.chest])
+        XCTAssertEqual(created.category, .back)
+
+        // このまま保存する：編集でき、過去の記録も背中として数え直される
+        var toBack = draft(); toBack.category = .back
+        XCTAssertEqual(store.updateCustomExerciseAndSave(custom, with: toBack), .updated)
+        XCTAssertEqual(try store.bodyParts(on: day, calendar: calendar), [.back])
+    }
+
+    /// METs は開いたときの値を丸めずに保つ。改名だけでは 4.25 のまま。書き換えたときだけ入力を読む。
+    func testMetsPrecisionIsKeptUnlessEdited() throws {
+        var precise = draft(); precise.mets = 4.25
+        let custom = try XCTUnwrap(store.createCustomExerciseAndSave(precise))
+        let shown = MetsInput.text(custom.mets)
+        XCTAssertEqual(shown, "4.25")
+        XCTAssertEqual(MetsInput.text(6), "6")
+        XCTAssertEqual(MetsInput.text(3.1234), "3.1234")
+        XCTAssertEqual(MetsInput.resolve(original: 4.25, text: shown, edited: false), 4.25)
+        XCTAssertEqual(MetsInput.resolve(original: 4.25, text: "4.3", edited: true), 4.3)
+        XCTAssertEqual(MetsInput.resolve(original: 4.25, text: "5,5", edited: true), 5.5)
+        XCTAssertNil(MetsInput.resolve(original: 4.25, text: "abc", edited: true))
+
+        // 改名だけで保存しても METs は変わらない
+        var rename = CustomExerciseDraft(custom)
+        rename.name = "ケーブルクロス（低）"
+        rename.mets = MetsInput.resolve(original: custom.mets, text: shown, edited: false) ?? rename.mets
+        XCTAssertEqual(store.updateCustomExerciseAndSave(custom, with: rename), .updated)
+        XCTAssertEqual(custom.mets, 4.25)
+    }
 }
+
