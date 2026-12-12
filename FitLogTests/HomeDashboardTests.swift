@@ -114,7 +114,7 @@ final class HomeDashboardTests: XCTestCase {
         XCTAssertEqual(rings.map(\.part), [.chest, .back, .shoulder, .biceps, .triceps, .legs, .abs])
         let chest = rings[0], back = rings[1], legs = rings[5]
         XCTAssertEqual(chest.daysSince, 1)
-        XCTAssertEqual(chest.label, "超過1日")
+        XCTAssertEqual(chest.label, "目標達成")      // 休息1日で1日経過
         XCTAssertEqual(chest.progress, 1)
         XCTAssertEqual(back.daysSince, 0)
         XCTAssertEqual(back.label, "今日")
@@ -139,5 +139,39 @@ final class HomeDashboardTests: XCTestCase {
         XCTAssertEqual(rings[0].progress, 1)            // 上限は満了
         XCTAssertEqual(rings[1].daysSince, 1)
         XCTAssertEqual(rings[1].progress, 1.0 / 3.0, accuracy: 0.0001)
+        XCTAssertEqual(rings[1].label, "あと2日")
+        XCTAssertEqual(rings[0].label, "超過8日")       // 休息2日で10日経過
+    }
+
+    /// 本人承認の確認例（休息3日）：当日から順に「今日」0%、「あと2日」33%、「あと1日」67%、「目標達成」100%、「超過1日」100%、「超過2日」100%。
+    func testRestRingBoundaryDaysForThreeDayRest() {
+        let expected: [(label: String, percent: Int, state: RestState)] = [
+            ("今日", 0, .today),
+            ("あと2日", 33, .resting(remaining: 2)),
+            ("あと1日", 67, .resting(remaining: 1)),
+            ("目標達成", 100, .reached),
+            ("超過1日", 100, .over(days: 1)),
+            ("超過2日", 100, .over(days: 2)),
+        ]
+        for (days, case_) in expected.enumerated() {
+            let item = RestRingItem(part: .chest, daysSince: days, restDays: 3)
+            XCTAssertEqual(item.label, case_.label, "\(days)日目")
+            XCTAssertEqual(Int((item.progress * 100).rounded()), case_.percent, "\(days)日目")
+            XCTAssertEqual(item.state, case_.state, "\(days)日目")
+        }
+        let none = RestRingItem(part: .chest, daysSince: nil, restDays: 3)
+        XCTAssertEqual(none.label, "記録なし")
+        XCTAssertEqual(none.progress, 0)
+        XCTAssertEqual(none.state, .noRecord)
+    }
+
+    /// 日数は端末の現地時刻の午前0時で進む（23:59 と翌 0:00 で1日違う）。
+    func testRestDaysAdvanceAtLocalMidnight() throws {
+        try train(.chest, on: day(12, 10, hour: 23))
+        store.save()
+        let before = try store.restRings(today: calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 23, minute: 59))!, calendar: calendar)
+        let after = try store.restRings(today: day(12, 11, hour: 0), calendar: calendar)
+        XCTAssertEqual(before[0].label, "今日")
+        XCTAssertEqual(after[0].label, "目標達成")
     }
 }

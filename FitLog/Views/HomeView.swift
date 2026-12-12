@@ -303,14 +303,14 @@ struct HomeView: View {
                     VStack(spacing: 4) {
                         ZStack {
                             Circle()
-                                .stroke(item.part.color.opacity(0.2), lineWidth: 5)
+                                .stroke(item.state.color.opacity(0.2), lineWidth: 5)
                                 .frame(width: 52, height: 52)
                             Circle()
                                 .trim(from: 0, to: item.progress)
-                                .stroke(item.part.color, lineWidth: 5)
+                                .stroke(item.state.color, lineWidth: 5)
                                 .frame(width: 52, height: 52)
                                 .rotationEffect(.degrees(-90))
-                            Text(item.daysSince.map { $0 == 0 ? "今日" : "\($0)日" } ?? "—")
+                            Text(item.daysSince == nil ? "—" : "\(Int((item.progress * 100).rounded()))%")
                                 .font(.caption2.bold())
                                 .foregroundStyle(Theme.text)
                         }
@@ -318,8 +318,8 @@ struct HomeView: View {
                             .font(.caption)
                             .foregroundStyle(Theme.text)
                         Text(item.label)
-                            .font(.caption2)
-                            .foregroundStyle(Theme.subtext)
+                            .font(.caption2.bold())
+                            .foregroundStyle(item.state == .noRecord || item.state == .today ? Theme.subtext : item.state.color)
                     }
                 }
             }

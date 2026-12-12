@@ -21,6 +21,20 @@ struct WeeklySummary: Equatable {
     }
 }
 
+/// 休息リングの状態（SPEC.md §3 S21、2026-12-12 本人承認で確定）。
+enum RestState: Equatable {
+    /// 実施したことがない（0%・グレー）
+    case noRecord
+    /// 最後に完了した日が今日（0日目。0%・グレー）
+    case today
+    /// 設定日数に達するまで（「あと○日」・青）
+    case resting(remaining: Int)
+    /// 経過日数がちょうど設定日数（「目標達成」・緑）
+    case reached
+    /// 設定日数を過ぎた（「超過○日」＝経過日数 − 設定日数・オレンジ）
+    case over(days: Int)
+}
+
 /// 部位ごとの休息リング用の1項目（S01 カード3、S21 の設定に従う）。
 struct RestRingItem: Identifiable, Equatable {
     var id: BodyPart { part }
@@ -30,16 +44,31 @@ struct RestRingItem: Identifiable, Equatable {
     /// 目標の休息日数（S21。1日以上）。
     let restDays: Int
 
-    /// リングの進み具合（0〜1）。経過日数が目標の休息日数に達したら満了とする（SPEC.md §3 S21 の推定どおり）。
+    /// 最後に完了した日を0日目として、設定日数との比較で決める。
+    var state: RestState {
+        guard let days = daysSince else { return .noRecord }
+        let target = max(1, restDays)
+        if days <= 0 { return .today }
+        if days < target { return .resting(remaining: target - days) }
+        if days == target { return .reached }
+        return .over(days: days - target)
+    }
+
+    /// リングの進み具合（0〜1）＝ 経過日数 ÷ 設定日数、上限100%。記録なし・今日は0%。
     var progress: Double {
-        guard let days = daysSince else { return 0 }
+        guard let days = daysSince, days > 0 else { return 0 }
         return min(1, Double(days) / Double(max(1, restDays)))
     }
 
-    /// 「今日」「超過○日」「記録なし」（SPEC.md §6）。
+    /// 「記録なし」「今日」「あと○日」「目標達成」「超過○日」（「回復完了」とは出さない）。
     var label: String {
-        guard let days = daysSince else { return "記録なし" }
-        return days == 0 ? "今日" : "超過\(days)日"
+        switch state {
+        case .noRecord: return "記録なし"
+        case .today: return "今日"
+        case .resting(let remaining): return "あと\(remaining)日"
+        case .reached: return "目標達成"
+        case .over(let days): return "超過\(days)日"
+        }
     }
 }
 

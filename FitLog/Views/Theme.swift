@@ -8,6 +8,24 @@ enum Theme {
     static let accent = Color(hex: 0x7A8B7E)     // 落ち着いたセージ
     static let text = Color(hex: 0x26292B)       // 濃いチャコール
     static let subtext = Color(hex: 0x8A8F93)    // グレー
+
+    // 休息リングの状態色（SPEC.md §3 S21。彩度を落とした色味）
+    static let restIdle = Color(hex: 0xB9BDC0)     // グレー（記録なし・今日）
+    static let restResting = Color(hex: 0x4F7CAC)  // 青（あと○日）
+    static let restReached = Color(hex: 0x5E8F6A)  // 緑（目標達成）
+    static let restOver = Color(hex: 0xD08A4E)     // オレンジ（超過○日）
+}
+
+extension RestState {
+    /// リングと文字の色。
+    var color: Color {
+        switch self {
+        case .noRecord, .today: return Theme.restIdle
+        case .resting: return Theme.restResting
+        case .reached: return Theme.restReached
+        case .over: return Theme.restOver
+        }
+    }
 }
 
 extension Color {
