@@ -95,6 +95,17 @@ enum CustomExerciseEditImpact: Equatable {
     }
 }
 
+/// 自作種目の編集を保存した結果。
+enum CustomExerciseEditSave: Equatable {
+    case saved
+    /// 過去の表示が変わるので、確かめてから保存する（まだ保存していない）。
+    case needsConfirmation([CustomExerciseEditImpact])
+    /// 記録の件数を読めず、影響を確かめられなかった（保存していない）。
+    case checkFailed
+    /// 保存しなかった（理由つき）。
+    case notSaved(CustomExerciseUpdate)
+}
+
 /// METs の入力。開いたときの値は丸めずに保ち、ユーザーが書き換えたときだけ入力を読む（改名だけで値が変わらない）。
 enum MetsInput {
     /// 表示用（小数第4位まで、末尾の0は付けない。例: 4.25 → "4.25"、6 → "6"）。
@@ -127,11 +138,30 @@ extension WorkoutStore {
         return try context.fetchCount(FetchDescriptor<WorkoutExercise>(predicate: #Predicate { $0.exerciseId == id }))
     }
 
-    /// 自作種目を draft で保存したときの、過去の表示への影響（なければ空）。
-    func editImpacts(of exercise: Exercise, with draft: CustomExerciseDraft) throws -> [CustomExerciseEditImpact] {
+    /// 自作種目を draft で保存したときの、過去の表示への影響（なければ空）。記録の件数を読めなければ投げる。
+    /// count は記録の件数の読み方（テストで失敗を起こすため差し替える）。
+    func editImpacts(of exercise: Exercise, with draft: CustomExerciseDraft,
+                     count: ((Exercise) throws -> Int)? = nil) throws -> [CustomExerciseEditImpact] {
         guard exercise.isCustom, draft.category != exercise.category else { return [] }
-        let records = try recordCount(of: exercise)
+        let records = try (count ?? { try recordCount(of: $0) })(exercise)
         return records > 0 ? [.categoryChangesHistory(from: exercise.category, to: draft.category, records: records)] : []
+    }
+
+    /// 自作種目の編集を保存する。過去の表示が変わる編集は、確かめてから（confirmed）保存する。
+    /// 影響を調べられなかったときは、影響なしとは扱わずに保存しない（入力と元のデータはそのまま、再試行できる）。
+    func saveCustomExerciseEdit(_ exercise: Exercise, with draft: CustomExerciseDraft, confirmed: Bool,
+                                count: ((Exercise) throws -> Int)? = nil) -> CustomExerciseEditSave {
+        if !confirmed {
+            let impacts: [CustomExerciseEditImpact]
+            do {
+                impacts = try editImpacts(of: exercise, with: draft, count: count)
+            } catch {
+                return .checkFailed
+            }
+            if !impacts.isEmpty { return .needsConfirmation(impacts) }
+        }
+        let result = updateCustomExerciseAndSave(exercise, with: draft)
+        return result == .updated ? .saved : .notSaved(result)
     }
 
     /// 自作種目を作って保存する（メニューの末尾）。入力が正しくない・保存に失敗したら nil。

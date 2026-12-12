@@ -267,5 +267,72 @@ final class MenuTests: XCTestCase {
         XCTAssertEqual(store.updateCustomExerciseAndSave(custom, with: rename), .updated)
         XCTAssertEqual(custom.mets, 4.25)
     }
+
+    // MARK: - 再レビュー対応（f2c4c2f）
+
+    private struct CountFailure: Error {}
+
+    /// 記録の件数を読めなかったら、影響なしとは扱わずに保存しない。入力と元のデータはそのままで、再試行できる。
+    func testImpactCheckFailureDoesNotSave() throws {
+        let custom = try XCTUnwrap(store.createCustomExerciseAndSave(draft()))
+        let session = store.makeSession()
+        _ = try store.addExercise(custom, to: session)
+        store.save()
+
+        var change = draft("ケーブルロウ"); change.category = .back
+        let failed = store.saveCustomExerciseEdit(custom, with: change, confirmed: false,
+                                                  count: { _ in throw CountFailure() })
+        XCTAssertEqual(failed, .checkFailed)
+        XCTAssertEqual(custom.category, .chest)            // 元のデータはそのまま
+        XCTAssertEqual(custom.name, "ケーブルクロス")
+        XCTAssertEqual(change.category, .back)             // 入力もそのまま
+
+        // 再試行：読めれば確認を出し、確かめてから保存する（通常の流れ）
+        XCTAssertEqual(store.saveCustomExerciseEdit(custom, with: change, confirmed: false),
+                       .needsConfirmation([.categoryChangesHistory(from: .chest, to: .back, records: 1)]))
+        XCTAssertEqual(custom.category, .chest)
+        XCTAssertEqual(store.saveCustomExerciseEdit(custom, with: change, confirmed: true), .saved)
+        XCTAssertEqual(custom.category, .back)
+        XCTAssertEqual(custom.name, "ケーブルロウ")
+    }
+
+    /// 記録がない種目でも、件数を読めなければ「記録なし」とは扱わない（保存しない）。カテゴリーが同じなら確かめる必要がない。
+    func testCountFailureIsNotTreatedAsNoRecords() throws {
+        let custom = try XCTUnwrap(store.createCustomExerciseAndSave(draft()))
+        var change = draft(); change.category = .legs
+        XCTAssertThrowsError(try store.editImpacts(of: custom, with: change, count: { _ in throw CountFailure() }))
+        XCTAssertEqual(store.saveCustomExerciseEdit(custom, with: change, confirmed: false,
+                                                    count: { _ in throw CountFailure() }), .checkFailed)
+        XCTAssertEqual(custom.category, .chest)
+
+        // 記録がないと読めたときは確認なしで保存できる
+        XCTAssertEqual(store.saveCustomExerciseEdit(custom, with: change, confirmed: false), .saved)
+        XCTAssertEqual(custom.category, .legs)
+
+        // カテゴリーを変えない編集は件数を読まない（読めなくても保存できる）
+        XCTAssertEqual(store.saveCustomExerciseEdit(custom, with: draft("改名", type: .weightReps).withCategory(.legs),
+                                                    confirmed: false, count: { _ in throw CountFailure() }), .saved)
+        XCTAssertEqual(custom.name, "改名")
+    }
+
+    /// 保存しなかった理由はそのまま返す（標準種目・記録方式の固定）。
+    func testEditSaveReportsReasons() throws {
+        let bench = standard("ベンチプレス")
+        XCTAssertEqual(store.saveCustomExerciseEdit(bench, with: CustomExerciseDraft(bench), confirmed: false),
+                       .notSaved(.notEditable))
+        let custom = try XCTUnwrap(store.createCustomExerciseAndSave(draft()))
+        _ = try store.addExercise(custom, to: store.makeSession())
+        store.save()
+        XCTAssertEqual(store.saveCustomExerciseEdit(custom, with: draft(type: .timeOnly), confirmed: false),
+                       .notSaved(.recordTypeLocked))
+    }
+}
+
+private extension CustomExerciseDraft {
+    func withCategory(_ category: BodyPart) -> CustomExerciseDraft {
+        var copy = self
+        copy.category = category
+        return copy
+    }
 }
 

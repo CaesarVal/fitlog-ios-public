@@ -21,8 +21,8 @@ struct CustomExerciseForm: View {
     @State private var originalMets: Double = 4
     @State private var originalMetsText = "4"
     @State private var recordTypeLocked = false
-    /// 記録の件数（カテゴリー変更の影響の説明に使う）。
-    @State private var recordCount = 0
+    /// 記録の件数（カテゴリー変更の影響の説明に使う）。読めなかったときは nil（「記録なし」とは区別する）。
+    @State private var recordCount: Int? = 0
     /// 保存前に確かめる影響（カテゴリー変更で過去の表示が変わる）。
     @State private var pendingImpacts: [CustomExerciseEditImpact] = []
     /// 記録方式を変えて別の種目として作る（編集中の種目はそのまま）。
@@ -43,14 +43,25 @@ struct CustomExerciseForm: View {
                     Picker("カテゴリー", selection: $draft.category) {
                         ForEach(BodyPart.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
-                    if let exercise = editing, recordCount > 0, draft.category != exercise.category {
-                        // 保存前に影響が分かるように、変えた時点で説明を出す
-                        Text(CustomExerciseEditImpact.categoryChangesHistory(
-                            from: exercise.category, to: draft.category, records: recordCount).message)
-                            .font(.caption)
-                            .foregroundStyle(Theme.restOver)
-                        Button("別の種目として作成") { startVariant() }
-                            .font(.caption.bold())
+                    if let exercise = editing, draft.category != exercise.category {
+                        if let count = recordCount {
+                            if count > 0 {
+                                // 保存前に影響が分かるように、変えた時点で説明を出す
+                                Text(CustomExerciseEditImpact.categoryChangesHistory(
+                                    from: exercise.category, to: draft.category, records: count).message)
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.restOver)
+                                Button("別の種目として作成") { startVariant() }
+                                    .font(.caption.bold())
+                            }
+                        } else {
+                            // 読めなかったときは「記録なし」とは扱わない。保存の前にもう一度確かめる
+                            Text("記録の件数を確認できませんでした。カテゴリーを変えると、過去の記録の表示も変わる場合があります。保存するときにもう一度確認します。")
+                                .font(.caption)
+                                .foregroundStyle(Theme.restOver)
+                            Button("もう一度確認する") { reloadRecordCount() }
+                                .font(.caption.bold())
+                        }
                     }
                     Picker("ツール", selection: $draft.tool) {
                         ForEach(ExerciseTool.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -149,8 +160,14 @@ struct CustomExerciseForm: View {
             metsEdited = false
             let store = WorkoutStore(context: modelContext)
             recordTypeLocked = (try? store.isRecordTypeLocked(exercise)) ?? true
-            recordCount = (try? store.recordCount(of: exercise)) ?? 0
+            recordCount = try? store.recordCount(of: exercise)
         }
+    }
+
+    /// 記録の件数を読み直す（初めに読めなかったとき）。
+    private func reloadRecordCount() {
+        guard case .edit(let exercise) = mode else { return }
+        recordCount = try? WorkoutStore(context: modelContext).recordCount(of: exercise)
     }
 
     private func startVariant() {
@@ -161,26 +178,25 @@ struct CustomExerciseForm: View {
     private func save(confirmed: Bool) {
         let store = WorkoutStore(context: modelContext)
         if let exercise = editing {
-            if !confirmed {
-                let impacts = (try? store.editImpacts(of: exercise, with: draft)) ?? []
-                if !impacts.isEmpty {
-                    pendingImpacts = impacts
-                    return
-                }
-            }
-            switch store.updateCustomExerciseAndSave(exercise, with: draft) {
-            case .updated:
+            switch store.saveCustomExerciseEdit(exercise, with: draft, confirmed: confirmed) {
+            case .saved:
                 onSaved(exercise)
                 dismiss()
-            case .recordTypeLocked:
+            case .needsConfirmation(let impacts):
+                pendingImpacts = impacts
+            case .checkFailed:
+                // 影響を確かめられなかったので保存していない。入力と元のデータはそのまま
+                reloadRecordCount()
+                errorMessage = "記録の件数を確認できなかったため、保存していません。入力はそのままです。もう一度お試しください。"
+            case .notSaved(.recordTypeLocked):
                 recordTypeLocked = true
                 draft.recordType = exercise.recordType
                 errorMessage = "記録やルーティンで使われているため、記録方式は変えられません。別の種目として作成してください。"
-            case .notEditable:
+            case .notSaved(.notEditable):
                 errorMessage = "標準の種目は編集できません。自作にコピーしてから編集してください。"
-            case .invalid(let message):
+            case .notSaved(.invalid(let message)):
                 errorMessage = message
-            case .saveFailed:
+            case .notSaved:
                 errorMessage = "入力はそのままです。もう一度お試しください。"
             }
         } else {
