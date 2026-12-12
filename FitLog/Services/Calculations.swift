@@ -20,9 +20,8 @@ enum Calculations {
     }
 
     /// 部位の休息日数 = 今日 − その部位を含む最終セッション日（日単位）。
-    static func restDaysSince(lastSessionDate: Date?, today: Date = Date()) -> Int? {
+    static func restDaysSince(lastSessionDate: Date?, today: Date = Date(), calendar: Calendar = .current) -> Int? {
         guard let last = lastSessionDate else { return nil }
-        let calendar = Calendar.current
         let startOfToday = calendar.startOfDay(for: today)
         let startOfLast = calendar.startOfDay(for: last)
         return calendar.dateComponents([.day], from: startOfLast, to: startOfToday).day

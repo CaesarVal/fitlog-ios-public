@@ -1,0 +1,132 @@
+import Foundation
+import SwiftData
+
+/// ホーム（S01）の「今週のトレーニング目標」カードの中身（SPEC.md §6 週間集計）。
+struct WeeklySummary: Equatable {
+    /// 週の初日（日曜）。
+    let weekStart: Date
+    /// 週の最終日（土曜）。
+    let weekEnd: Date
+    /// 曜日別（日〜土）の合計分数。
+    let minutesByDay: [Int]
+    /// 目標の分数（マイページで未設定なら nil）。
+    let targetMinutes: Int?
+
+    var totalMinutes: Int { minutesByDay.reduce(0, +) }
+
+    /// 目標比（%）。目標が未設定なら nil（画面では「目標の--%」）。
+    var percent: Int? {
+        guard let target = targetMinutes, target > 0 else { return nil }
+        return totalMinutes * 100 / target
+    }
+}
+
+/// 部位ごとの休息リング用の1項目（S01 カード3、S21 の設定に従う）。
+struct RestRingItem: Identifiable, Equatable {
+    var id: BodyPart { part }
+    let part: BodyPart
+    /// 最後に実施した日からの日数（実施したことがなければ nil）。
+    let daysSince: Int?
+    /// 目標の休息日数（S21。1日以上）。
+    let restDays: Int
+
+    /// リングの進み具合（0〜1）。経過日数が目標の休息日数に達したら満了とする（SPEC.md §3 S21 の推定どおり）。
+    var progress: Double {
+        guard let days = daysSince else { return 0 }
+        return min(1, Double(days) / Double(max(1, restDays)))
+    }
+
+    /// 「今日」「超過○日」「記録なし」（SPEC.md §6）。
+    var label: String {
+        guard let days = daysSince else { return "記録なし" }
+        return days == 0 ? "今日" : "超過\(days)日"
+    }
+}
+
+extension WorkoutStore {
+
+    /// 休息期間設定が保存されていないときの初期値（SPEC.md §3 S21: 筋トレ7部位を表示、休息1日、有酸素・重量上げ・他は非表示）。
+    static let defaultRestSettings: [(part: BodyPart, restDays: Int, isVisible: Bool)] = [
+        (.chest, 1, true), (.back, 1, true), (.shoulder, 1, true), (.biceps, 1, true),
+        (.triceps, 1, true), (.legs, 1, true), (.abs, 1, true),
+        (.cardio, 1, false), (.weightlifting, 1, false), (.other, 1, false),
+    ]
+
+    /// 指定日を含む週（日曜始まり）の集計。完了したセッションの分数を、その記録日の曜日に足す。
+    func weeklySummary(containing day: Date, calendar: Calendar = .current) throws -> WeeklySummary {
+        var cal = calendar
+        cal.firstWeekday = 1   // 日曜始まり
+        let start = cal.dateInterval(of: .weekOfYear, for: day)?.start ?? cal.startOfDay(for: day)
+        let end = cal.date(byAdding: .day, value: 7, to: start) ?? start
+        let descriptor = FetchDescriptor<WorkoutSession>(
+            predicate: #Predicate { $0.date >= start && $0.date < end }
+        )
+        var minutes = Array(repeating: 0, count: 7)
+        // 状態は enum のため述語では絞れない。読み込んでから完了分だけ数える。
+        for session in try context.fetch(descriptor) where session.status == .completed {
+            let offset = cal.dateComponents([.day], from: start, to: cal.startOfDay(for: session.date)).day ?? -1
+            guard minutes.indices.contains(offset) else { continue }
+            minutes[offset] += session.durationMinutes
+        }
+        let goal = try context.fetch(FetchDescriptor<GoalSettings>()).first
+        return WeeklySummary(
+            weekStart: start,
+            weekEnd: cal.date(byAdding: .day, value: 6, to: start) ?? start,
+            minutesByDay: minutes,
+            targetMinutes: goal?.weeklyTargetMinutes
+        )
+    }
+
+    /// 表示する部位ごとの休息リング（S21 の表示順）。
+    /// 最終実施日は、その部位の種目で完了したセットがあるセッションの記録日（S25 のドットと同じ数え方）。
+    func restRings(today: Date = Date(), calendar: Calendar = .current) throws -> [RestRingItem] {
+        let saved = try context.fetch(FetchDescriptor<BodyPartRestSetting>())
+        let settings: [(part: BodyPart, restDays: Int, isVisible: Bool)] = saved.isEmpty
+            ? Self.defaultRestSettings
+            : saved.sorted { $0.order < $1.order }.map { ($0.bodyPart, $0.restDays, $0.isVisible) }
+        let lastDates = try lastTrainedDates()
+        return settings.filter(\.isVisible).map { setting in
+            RestRingItem(
+                part: setting.part,
+                daysSince: Calculations.restDaysSince(lastSessionDate: lastDates[setting.part], today: today, calendar: calendar),
+                restDays: setting.restDays
+            )
+        }
+    }
+
+    /// 部位ごとの最終実施日（完了したセットがあるセッションの記録日）。
+    func lastTrainedDates() throws -> [BodyPart: Date] {
+        let completedSets = try context.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.isCompleted }))
+        guard !completedSets.isEmpty else { return [:] }
+        let doneItemIds = Set(completedSets.map(\.workoutExerciseId))
+        let items = try context.fetch(FetchDescriptor<WorkoutExercise>()).filter { doneItemIds.contains($0.id) }
+        let sessions = Dictionary(try context.fetch(FetchDescriptor<WorkoutSession>()).map { ($0.id, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+        let exercises = Dictionary(try context.fetch(FetchDescriptor<Exercise>()).map { ($0.id, $0) },
+                                   uniquingKeysWith: { first, _ in first })
+        var result: [BodyPart: Date] = [:]
+        for item in items {
+            guard let session = sessions[item.sessionId], let part = exercises[item.exerciseId]?.category else { continue }
+            if let current = result[part], current >= session.date { continue }
+            result[part] = session.date
+        }
+        return result
+    }
+}
+
+/// ホームの表示文字列。
+enum HomeText {
+    /// 週の期間（例: 11/29〜12/5）。
+    static func weekRange(_ summary: WeeklySummary, calendar: Calendar = .current) -> String {
+        func md(_ date: Date) -> String {
+            let parts = calendar.dateComponents([.month, .day], from: date)
+            return "\(parts.month ?? 0)/\(parts.day ?? 0)"
+        }
+        return "\(md(summary.weekStart))〜\(md(summary.weekEnd))"
+    }
+
+    /// 目標比（例: 目標の69% / 目標の--%）。
+    static func percentLabel(_ summary: WeeklySummary) -> String {
+        "目標の\(summary.percent.map(String.init) ?? "--")%"
+    }
+}
