@@ -16,7 +16,7 @@ final class AnimationBundleTests: XCTestCase {
 
     /// 同梱された素材の一覧（Animations 配下とバンドル直下のどちらに置かれても数える）。
     private func bundledAnimationFiles() -> [String] {
-        let pattern = try! NSRegularExpression(pattern: "^E[0-9]{3}(_thumb)?\.(mp4|jpg)$")
+        let pattern = try! NSRegularExpression(pattern: #"^E[0-9]{3}(_thumb)?\.(mp4|jpg)$"#)
         var names: [String] = []
         for ext in ["mp4", "jpg"] {
             let urls = (app.urls(forResourcesWithExtension: ext, subdirectory: AnimationAssets.subdirectory) ?? [])
