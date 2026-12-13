@@ -174,6 +174,34 @@ final class AppearanceTests: XCTestCase {
         }
     }
 
+    // MARK: - 表示中の外観切替（標準のリスト・フォームの地）
+
+    /// リストの地の付け方は外観によらず同じ構造（if の枝分かれで別の物にしない）。
+    /// 枝分かれがあると型に _ConditionalContent が現れ、外観を切り替えたときにリストが作り直されて
+    /// スクロール位置や入力中のフォーカスを失うおそれがある。
+    func testListBackgroundKeepsStructureAcrossAppearances() {
+        let bodyType = String(reflecting: ThemedListBackground.Body.self)
+        // 実際の型（中身の構造）が見えていることの確認
+        XCTAssertTrue(bodyType.contains("ModifiedContent"), bodyType)
+        XCTAssertFalse(bodyType.contains("_ConditionalContent"), bodyType)
+    }
+
+    /// 切り替わるのは引数（地の見せ方と色）だけ。ライトは標準の地のまま、ダークは標準の地を隠してチャコール地。
+    func testListBackgroundStylePerAppearance() {
+        let lightStyle = ListBackgroundStyle(colorScheme: .light)
+        XCTAssertEqual(lightStyle.scrollContentBackground, .automatic)
+        XCTAssertEqual(lightStyle.background, .clear)
+
+        let darkStyle = ListBackgroundStyle(colorScheme: .dark)
+        XCTAssertEqual(darkStyle.scrollContentBackground, .hidden)
+        XCTAssertEqual(hex(darkStyle.background, dark), 0x1B2220)
+
+        // ライト → ダーク → ライトと切り替えても、同じ外観なら同じ指定に戻る
+        XCTAssertNotEqual(lightStyle, darkStyle)
+        XCTAssertEqual(ListBackgroundStyle(colorScheme: .light), lightStyle)
+        XCTAssertEqual(ListBackgroundStyle(colorScheme: .dark), darkStyle)
+    }
+
     // MARK: - 補助
 
     /// 文字が載りうる背景。独自の地・カードに加え、OS 標準のリストの地・行・シート（ダークでは黒や灰色）も含める。

@@ -104,19 +104,35 @@ enum AppAppearance {
     }
 }
 
-/// 標準のリスト・フォームの地を配色にそろえる。ダークでは OS 標準の黒い地をやめてチャコール地にする
-/// （ライトは標準のまま。仕様の見た目を変えない）。
+/// 標準のリスト・フォームの地の決め方。ダークでは OS 標準の黒い地を隠してチャコール地にし、
+/// ライトは標準の地のまま（仕様の見た目を変えない）。
+struct ListBackgroundStyle: Equatable {
+    let scrollContentBackground: Visibility
+    let background: Color
+
+    init(colorScheme: ColorScheme) {
+        if colorScheme == .dark {
+            scrollContentBackground = .hidden
+            background = Theme.background
+        } else {
+            scrollContentBackground = .automatic
+            background = .clear
+        }
+    }
+}
+
+/// 標準のリスト・フォームの地を配色にそろえる。
+/// 外観ごとに if で枝分かれさせると、表示中に外観を切り替えたときにリストが別の物として作り直され、
+/// スクロール位置や入力中のフォーカスなどが失われるおそれがある。そのため content は1か所だけに置き、
+/// 地の見せ方と色だけを引数で切り替える（構造は外観によらず同じ）。
 struct ThemedListBackground: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        if colorScheme == .dark {
-            content
-                .scrollContentBackground(.hidden)
-                .background(Theme.background)
-        } else {
-            content
-        }
+        let style = ListBackgroundStyle(colorScheme: colorScheme)
+        content
+            .scrollContentBackground(style.scrollContentBackground)
+            .background(style.background)
     }
 }
 
