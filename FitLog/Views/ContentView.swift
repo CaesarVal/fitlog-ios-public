@@ -14,6 +14,8 @@ struct ContentView: View {
                 .tabItem { Label("ルーティン", systemImage: "repeat") }
         }
         .tint(Theme.primary)
+        // 端末がダークモードでも、アプリ内（シート・メニュー・標準部品を含む）はライト外観に統一する
+        .preferredColorScheme(.light)
     }
 }
 

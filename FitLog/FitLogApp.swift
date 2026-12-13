@@ -31,6 +31,8 @@ struct FitLogApp: App {
         DefaultsSeed.seedIfNeeded(context: context)
         // アプリを開いている間も休憩終了の通知を出す
         UNUserNotificationCenter.current().delegate = ForegroundNotificationDelegate.shared
+        // 下部タブ・ナビゲーションバーをライト外観の配色にそろえる（段階10）
+        AppAppearance.apply()
     }
 
     var body: some Scene {

@@ -290,6 +290,12 @@ struct HomeView: View {
                     .foregroundStyle(Theme.primary)
                 }
                 .chartXScale(domain: Self.weekdayLabels)
+                .chartXAxis {
+                    AxisMarks { _ in
+                        AxisValueLabel()
+                            .foregroundStyle(Theme.subtext)
+                    }
+                }
                 .chartYAxis(.hidden)
                 .frame(height: 80)
             } else if dashboardFailed {
@@ -352,7 +358,7 @@ struct HomeView: View {
                             .foregroundStyle(Theme.text)
                         Text(item.label)
                             .font(.caption2.bold())
-                            .foregroundStyle(item.state == .noRecord || item.state == .today ? Theme.subtext : item.state.color)
+                            .foregroundStyle(item.state.textColor)
                     }
                 }
             }
