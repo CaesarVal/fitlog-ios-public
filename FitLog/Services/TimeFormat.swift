@@ -45,7 +45,7 @@ enum TimeFormat {
 }
 
 /// 休憩タイマー（SPEC.md §8）。セットの完了で始まり、残り時間を数える。
-/// 終了時の通知は段階6（S23 の休憩タイマー通知）で付ける。
+/// 終了時の通知・アラーム音は RestTimerController がまとめて予約する。
 @Observable
 final class RestTimer {
     private(set) var endDate: Date?
@@ -55,6 +55,21 @@ final class RestTimer {
     func start(seconds: Int, now: Date = Date()) {
         durationSec = max(0, seconds)
         endDate = now.addingTimeInterval(TimeInterval(durationSec))
+    }
+
+    /// 今回の休憩だけ残り時間を増減する（種目の休憩時間の設定は変えない）。残りは 0 未満にしない。
+    /// 動いていなければ何もしない。変えたあとの残り秒数を返す。
+    @discardableResult
+    func adjust(by seconds: Int, now: Date = Date()) -> Int? {
+        guard let endDate, endDate > now else { return remaining(now: now) }
+        let newEnd = max(now, endDate.addingTimeInterval(TimeInterval(seconds)))
+        self.endDate = newEnd
+        return remaining(now: now)
+    }
+
+    /// 休憩中（残りが 0 より大きい）か。
+    func isRunning(now: Date = Date()) -> Bool {
+        (remaining(now: now) ?? 0) > 0
     }
 
     func stop() {

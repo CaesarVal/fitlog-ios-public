@@ -59,19 +59,19 @@ final class RestNotifier {
         self.makeId = makeId
     }
 
-    /// 通知の文面。
-    nonisolated static func content(exerciseName: String?) -> UNMutableNotificationContent {
+    /// 通知の文面。アラーム音をオフにしていれば音なしの通知にする。
+    nonisolated static func content(exerciseName: String?, sound: Bool = true) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = "休憩終了"
         content.body = exerciseName.map { "\($0)の次のセットを始めましょう。" } ?? "次のセットを始めましょう。"
-        content.sound = .default
+        content.sound = sound ? .default : nil
         return content
     }
 
     /// 休憩の終了時刻（endDate）に通知を予約する。前の予約は取り消す。
     /// 設定がオフ・終了時刻を過ぎている・許可がない・途中で取り消されたときは予約しない。予約したら true。
     @discardableResult
-    func schedule(until endDate: Date?, exerciseName: String?, enabled: Bool) async -> Bool {
+    func schedule(until endDate: Date?, exerciseName: String?, enabled: Bool, sound: Bool = true) async -> Bool {
         removeAll()
         let mine = generation
         await sweepTask?.value
@@ -85,7 +85,7 @@ final class RestNotifier {
         let id = makeId()
         liveIds.insert(id)
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-        let request = UNNotificationRequest(identifier: id, content: Self.content(exerciseName: exerciseName), trigger: trigger)
+        let request = UNNotificationRequest(identifier: id, content: Self.content(exerciseName: exerciseName, sound: sound), trigger: trigger)
         do {
             try await center.add(request)
         } catch {
@@ -122,12 +122,18 @@ final class RestNotifier {
     }
 }
 
-/// アプリを開いている間も、休憩終了の通知をバナーと音で出す。
+/// アプリを開いている間の休憩終了の通知。バナーだけを出し、音はアプリのアラーム（RestAlarm）が鳴らす
+/// （通知の音とアラーム音が二重に鳴らないようにする）。
 final class ForegroundNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = ForegroundNotificationDelegate()
 
+    /// 前面で届いた通知の出し方。休憩通知は音なしのバナー、それ以外はバナーと音。
+    static func presentationOptions(for identifier: String) -> UNNotificationPresentationOptions {
+        identifier.hasPrefix(RestNotifier.identifierPrefix) ? [.banner, .list] : [.banner, .list, .sound]
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .sound])
+        completionHandler(Self.presentationOptions(for: notification.request.identifier))
     }
 }

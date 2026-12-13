@@ -520,6 +520,12 @@ final class DashboardCardSetting {
 final class NotificationSetting {
     @Attribute(.unique) var id: UUID
     var restTimerEnabled: Bool
+    /// セット完了で休憩が始まったら、休憩タイマーを大きく表示する（初期オフ）。
+    var restAutoExpand: Bool = false
+    /// アラーム音のオン／オフ。nil は未設定（以前からの利用者）で、通知設定（restTimerEnabled）に従う。
+    var restAlarmSoundEnabled: Bool? = nil
+    /// アプリを開いているときに鳴らすアラーム音の音量（0〜1。端末の音量は変えない）。
+    var restAlarmVolume: Double = 0.8
 
     init(id: UUID = UUID(), restTimerEnabled: Bool = true) {
         self.id = id
