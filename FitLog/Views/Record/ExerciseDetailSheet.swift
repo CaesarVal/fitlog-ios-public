@@ -102,29 +102,25 @@ private struct ExerciseContentTab: View {
 }
 
 /// ループ動画。素材がまだ同梱されていなければ案内を出す。
+/// 静止画のページから戻ったときは、同じプレイヤーで再生を再開する（AnimationPlayback）。
 private struct AnimationPage: View {
-    let catalogId: String
-    @State private var player: AVQueuePlayer?
-    @State private var looper: AVPlayerLooper?
+    @State private var playback: AnimationPlayback
+
+    init(catalogId: String) {
+        _playback = State(initialValue: AnimationPlayback(catalogId: catalogId))
+    }
 
     var body: some View {
         Group {
-            if let player {
-                VideoPlayer(player: player)
+            if let video = playback.player as? LoopingVideo {
+                VideoPlayer(player: video.player)
                     .disabled(true)
             } else {
                 AssetPlaceholder(text: "アニメーションは準備中です")
             }
         }
-        .onAppear {
-            guard player == nil, let url = AnimationAssets.videoURL(for: catalogId) else { return }
-            let queue = AVQueuePlayer()
-            queue.isMuted = true
-            looper = AVPlayerLooper(player: queue, templateItem: AVPlayerItem(url: url))
-            player = queue
-            queue.play()
-        }
-        .onDisappear { player?.pause() }
+        .onAppear { playback.appear() }
+        .onDisappear { playback.disappear() }
     }
 }
 
