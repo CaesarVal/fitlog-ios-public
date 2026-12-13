@@ -35,6 +35,7 @@ struct ExerciseMenuSheet: View {
                     }
                 }
             }
+            .themedListBackground()
             .navigationTitle(exerciseName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,6 +112,7 @@ private struct SupersetPicker: View {
                 }
             }
         }
+        .themedListBackground()
         .navigationTitle("スーパーセット")
         .alert("保存できませんでした", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}
@@ -153,6 +155,7 @@ private struct ReplaceExercisePicker: View {
                 }
             }
         }
+        .themedListBackground()
         .searchable(text: $search, prompt: "メニューを検索")
         .navigationTitle("メニュー交換")
         .confirmationDialog(
@@ -239,6 +242,7 @@ private struct RestTimePicker: View {
                 }
             }
         }
+        .themedListBackground()
         .navigationTitle("休憩タイマー")
         .alert("保存できませんでした", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}

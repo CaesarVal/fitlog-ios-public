@@ -19,6 +19,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .themedListBackground()
         .background(Theme.background)
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
@@ -47,6 +48,7 @@ struct NotificationSettingsView: View {
                         Text("休憩タイマーが終わったときに通知します。端末の設定でこのアプリの通知を許可していないと届きません。")
                     }
                 }
+                .themedListBackground()
             }
         }
         .background(Theme.background)
@@ -111,6 +113,7 @@ struct DashboardSettingsView: View {
                         Text("オンにしたカードが、この順番でホームに出ます。「並び替え」でドラッグして順番を変えられます。")
                     }
                 }
+                .themedListBackground()
                 .environment(\.editMode, $editMode)
             }
         }

@@ -168,7 +168,7 @@ struct HistorySelectView: View {
             Text(selection.isEmpty ? "読み込む" : "読み込む（\(selection.count)件）")
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onPrimary)
                 .background(selection.isEmpty ? Theme.subtext : Theme.primary, in: RoundedRectangle(cornerRadius: 14))
         }
         .disabled(selection.isEmpty)

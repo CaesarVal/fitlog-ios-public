@@ -34,6 +34,7 @@ struct MenuSelectView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { toggle(exercise) }
             }
+            .themedListBackground()
             .listStyle(.plain)
             bottomBar
         }
@@ -80,7 +81,7 @@ struct MenuSelectView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(isOn ? Theme.primary : Theme.card, in: Capsule())
-                .foregroundStyle(isOn ? .white : Theme.text)
+                .foregroundStyle(isOn ? Theme.onPrimary : Theme.text)
         }
     }
 
@@ -135,7 +136,7 @@ struct MenuSelectView: View {
                 Text(selection.isEmpty ? "メニューを追加する" : "メニューを追加する（\(selection.count)）")
                     .font(.subheadline.bold())
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onPrimary)
                     .background(selection.isEmpty ? Theme.subtext : Theme.primary,
                                 in: RoundedRectangle(cornerRadius: 12))
             }

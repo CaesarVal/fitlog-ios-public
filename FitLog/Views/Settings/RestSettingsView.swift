@@ -29,6 +29,7 @@ struct RestSettingsView: View {
                         Text("ホームの休息リングには、表示にした部位がこの順番で出ます。日数は、その部位のセットを最後に完了した日を0日目として数えます。")
                     }
                 }
+                .themedListBackground()
                 .environment(\.editMode, $editMode)
             }
         }
@@ -66,7 +67,7 @@ struct RestSettingsView: View {
             } label: {
                 Text(RestSettingsRule.chip(restDays: setting.restDays, isVisible: setting.isVisible))
                     .font(.subheadline.bold())
-                    .foregroundStyle(setting.isVisible ? .white : Theme.subtext)
+                    .foregroundStyle(setting.isVisible ? Theme.onPrimary : Theme.subtext)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(setting.isVisible ? Theme.primary : Theme.card, in: Capsule())

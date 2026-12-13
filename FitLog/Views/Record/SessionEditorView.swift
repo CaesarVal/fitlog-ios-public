@@ -132,7 +132,7 @@ struct SessionEditorView: View {
                 Text("トレーニングを開始する")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onPrimary)
                     .background(allItems.isEmpty || validation.hasInvalid ? Theme.subtext : Theme.text,
                                 in: RoundedRectangle(cornerRadius: 14))
             }
@@ -212,7 +212,7 @@ private struct WorkoutTimerBar: View {
                     Text("終了")
                         .font(.headline)
                         .frame(width: 96, height: 48)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onPrimary)
                         .background(canFinish ? Theme.primary : Theme.subtext, in: RoundedRectangle(cornerRadius: 14))
                 }
                 .disabled(!canFinish)
@@ -507,7 +507,7 @@ private struct SetCellStyle: ViewModifier {
         content
             .multilineTextAlignment(.center)
             .padding(.vertical, 8)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.subtext.opacity(0.35)))
             .frame(maxWidth: .infinity)
     }

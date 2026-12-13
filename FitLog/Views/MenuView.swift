@@ -29,6 +29,7 @@ struct MenuView: View {
                         .contentShape(Rectangle())
                         .onTapGesture { actionTarget = exercise }
                 }
+                .themedListBackground()
                 .listStyle(.plain)
                 .overlay {
                     if filter.apply(exercises, search: searchText, category: selectedCategory).isEmpty {
@@ -185,7 +186,7 @@ struct MenuView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(isOn ? Theme.primary : Theme.card, in: Capsule())
-                .foregroundStyle(isOn ? .white : Theme.text)
+                .foregroundStyle(isOn ? Theme.onPrimary : Theme.text)
         }
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }

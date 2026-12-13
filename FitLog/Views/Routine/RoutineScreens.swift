@@ -44,7 +44,7 @@ struct RoutineCreateView: View {
                     Text("メニューから選択")
                         .font(.subheadline.bold())
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onPrimary)
                         .background(canProceed ? Theme.primary : Theme.subtext, in: RoundedRectangle(cornerRadius: 12))
                 }
                 .disabled(!canProceed)
@@ -183,14 +183,14 @@ struct RoutineEditView: View {
                     .font(.subheadline.bold())
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .foregroundStyle(Theme.text)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.subtext.opacity(0.5), lineWidth: 1))
             }
             Button { goPick(.routineMenuSelect(routineId: routineId)) } label: {
                 Text("メニューを追加")
                     .font(.subheadline.bold())
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.background)
                     .background(Theme.text, in: RoundedRectangle(cornerRadius: 12))
             }
         }
@@ -554,6 +554,7 @@ struct RoutineSelectView: View {
                         Text("選んだルーティンの種目と目標セットを、この日の予定に追加します。")
                     }
                 }
+                .themedListBackground()
                 .listStyle(.plain)
             }
         }

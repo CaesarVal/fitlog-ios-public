@@ -34,7 +34,7 @@ struct FabMenu: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if isOpen {
-                Color.black.opacity(0.45)
+                Color.black.opacity(Theme.scrimOpacity)
                     .ignoresSafeArea()
                     .onTapGesture { close() }
                     .transition(.opacity)
@@ -51,12 +51,12 @@ struct FabMenu: View {
                             HStack(spacing: 12) {
                                 Text(item.title)
                                     .font(.subheadline.bold())
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Theme.onScrim)
                                 Image(systemName: item.systemImage)
                                     .font(.body)
                                     .foregroundStyle(Theme.primary)
                                     .frame(width: 44, height: 44)
-                                    .background(.white, in: Circle())
+                                    .background(Theme.card, in: Circle())
                             }
                         }
                         .accessibilityLabel(item.title)
@@ -69,7 +69,7 @@ struct FabMenu: View {
                 } label: {
                     Image(systemName: isOpen ? "xmark" : "plus")
                         .font(.title2.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onPrimary)
                         .frame(width: 56, height: 56)
                         .background(Theme.primary, in: Circle())
                         .shadow(radius: 4)

@@ -117,7 +117,7 @@ struct CalendarView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(isSelected ? Theme.primary : Theme.card, in: Capsule())
-            .foregroundStyle(isSelected ? .white : Theme.text)
+            .foregroundStyle(isSelected ? Theme.onPrimary : Theme.text)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

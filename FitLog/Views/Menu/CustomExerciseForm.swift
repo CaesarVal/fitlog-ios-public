@@ -109,6 +109,7 @@ struct CustomExerciseForm: View {
                     Text("動作パターンは、アニメーションの割り当てに使います。")
                 }
             }
+            .themedListBackground()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

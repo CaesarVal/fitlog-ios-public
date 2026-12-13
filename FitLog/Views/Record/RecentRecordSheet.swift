@@ -135,7 +135,7 @@ struct RecentRecordSheet: View {
             Text("この記録を読み込む")
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onPrimary)
                 .background(Theme.primary, in: RoundedRectangle(cornerRadius: 14))
         }
         .padding()

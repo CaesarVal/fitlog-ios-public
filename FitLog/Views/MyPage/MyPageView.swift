@@ -72,6 +72,7 @@ struct MyPageView: View {
                         Text("週のトレーニング時間は、ホームの「今週のトレーニング目標」の目標になります。")
                     }
                 }
+                .themedListBackground()
             } else {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -141,6 +142,7 @@ struct ChoiceView<Option: Hashable>: View {
             .listRowBackground(option == selected ? Theme.primary.opacity(0.12) : nil)
             .accessibilityAddTraits(option == selected ? .isSelected : [])
         }
+        .themedListBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .alert("保存できませんでした", isPresented: $saveFailed) {
@@ -193,6 +195,7 @@ struct NumberInputView: View {
                 }
             }
         }
+        .themedListBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

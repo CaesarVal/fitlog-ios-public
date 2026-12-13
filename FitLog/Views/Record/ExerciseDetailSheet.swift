@@ -395,6 +395,7 @@ private struct MigrateRecordsSheet: View {
                     }
                 }
             }
+            .themedListBackground()
             .searchable(text: $search, prompt: "メニューを検索")
             .navigationTitle("移行先の種目")
             .navigationBarTitleDisplayMode(.inline)

@@ -214,7 +214,7 @@ struct BodyRecordView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .foregroundStyle(selected ? Color.white : Theme.primary)
+            .foregroundStyle(selected ? Theme.onPrimary : Theme.primary)
             .background(selected ? Theme.primary : Theme.background, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)

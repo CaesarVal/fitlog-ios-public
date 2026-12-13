@@ -96,7 +96,7 @@ struct SessionDetailView: View {
                 Text("記録修正")
                     .font(.subheadline.bold())
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onPrimary)
                     .background(Theme.primary, in: RoundedRectangle(cornerRadius: 12))
             }
         }

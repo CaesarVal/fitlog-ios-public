@@ -21,7 +21,7 @@ struct RoutineView: View {
                 Button { navigator.push(.routineCreate) } label: {
                     Image(systemName: "plus")
                         .font(.title2.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onPrimary)
                         .frame(width: 56, height: 56)
                         .background(Theme.primary, in: Circle())
                         .shadow(radius: 4)
@@ -103,6 +103,7 @@ struct RoutineView: View {
                         .padding(.bottom, 80)
                 }
             }
+            .themedListBackground()
             .listStyle(.plain)
         }
     }

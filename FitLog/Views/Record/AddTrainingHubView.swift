@@ -27,7 +27,7 @@ struct AddTrainingHubView: View {
                             Text("メニューから選択")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity, minHeight: 44)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Theme.onPrimary)
                                 .background(Theme.primary, in: RoundedRectangle(cornerRadius: 12))
                         }
                     }
@@ -44,7 +44,7 @@ struct AddTrainingHubView: View {
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.caption.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onPrimary)
                         .frame(width: 28, height: 28)
                         .background(Theme.accent, in: Circle())
                 }
