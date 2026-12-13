@@ -390,7 +390,7 @@ private struct MigrateRecordsSheet: View {
                     HStack {
                         Text(exercise.category.tagCharacter)
                             .font(.caption.bold())
-                            .foregroundStyle(exercise.category.color)
+                            .foregroundStyle(exercise.category.textColor)
                         Text(exercise.name).foregroundStyle(Theme.text)
                     }
                 }

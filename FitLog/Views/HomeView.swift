@@ -274,7 +274,7 @@ struct HomeView: View {
                     Spacer()
                     Text(HomeText.percentLabel(weekly))
                         .font(.subheadline.bold())
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(Theme.accentText)
                 }
                 // 曜日（日〜土）軸の面グラフ（SPEC.md §3 S01）
                 Chart(Array(weekly.minutesByDay.enumerated()), id: \.offset) { entry in

@@ -117,9 +117,9 @@ private struct ExerciseDetailCard: View {
                 if let exercise = item.exercise {
                     Text(exercise.category.tagCharacter)
                         .font(.caption.bold())
-                        .foregroundStyle(exercise.category.color)
+                        .foregroundStyle(exercise.category.textColor)
                         .frame(width: 24, height: 24)
-                        .background(exercise.category.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                        .background(exercise.category.color.opacity(Theme.tagBackgroundOpacity), in: RoundedRectangle(cornerRadius: 6))
                 }
                 Text(item.exercise?.name ?? "（不明な種目）")
                     .font(.headline)
@@ -135,7 +135,7 @@ private struct ExerciseDetailCard: View {
                         // 前回比は赤字（SPEC.md §3 S13）。同じ種目が複数あれば比べた合計を添える
                         Text(SessionText.diffLabel(diff: diff, sessionVolumeKg: item.sessionVolumeKg, volumeKg: item.volumeKg))
                             .font(.subheadline.bold())
-                            .foregroundStyle(BodyPart.chest.color)
+                            .foregroundStyle(BodyPart.chest.textColor)
                     }
                 }
             }

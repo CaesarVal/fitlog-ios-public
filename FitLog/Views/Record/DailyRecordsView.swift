@@ -79,7 +79,7 @@ struct DailyRecordsView: View {
             VStack(spacing: 4) {
                 Text(WeekStrip.weekdayLabel(day))
                     .font(.caption2)
-                    .foregroundStyle(weekday == 1 ? BodyPart.chest.color : weekday == 7 ? BodyPart.cardio.color : Theme.subtext)
+                    .foregroundStyle(weekday == 1 ? BodyPart.chest.textColor : weekday == 7 ? BodyPart.cardio.textColor : Theme.subtext)
                 Text("\(Calendar.current.component(.day, from: day))")
                     .font(.subheadline.bold())
                     .foregroundStyle(Theme.text)
@@ -213,9 +213,9 @@ private struct DailyCardView: View {
                 if let exercise = item.exercise {
                     Text(exercise.category.tagCharacter)
                         .font(.caption.bold())
-                        .foregroundStyle(exercise.category.color)
+                        .foregroundStyle(exercise.category.textColor)
                         .frame(width: 22, height: 22)
-                        .background(exercise.category.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                        .background(exercise.category.color.opacity(Theme.tagBackgroundOpacity), in: RoundedRectangle(cornerRadius: 6))
                 }
                 Text(item.exercise?.name ?? "（不明な種目）")
                     .font(.subheadline.bold())

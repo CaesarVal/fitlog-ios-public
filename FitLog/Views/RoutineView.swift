@@ -150,9 +150,9 @@ struct RoutineCard: View {
                     ForEach(summary.bodyParts, id: \.self) { part in
                         Text(part.tagCharacter)
                             .font(.caption.bold())
-                            .foregroundStyle(part.color)
+                            .foregroundStyle(part.textColor)
                             .frame(width: 22, height: 22)
-                            .background(part.color.opacity(0.15), in: Circle())
+                            .background(part.color.opacity(Theme.tagBackgroundOpacity), in: Circle())
                             .accessibilityLabel(part.displayName)
                     }
                 }

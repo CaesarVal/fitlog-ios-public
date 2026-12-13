@@ -9,9 +9,13 @@ enum Theme {
     static let card = Color.white
     static let primary = Color(hex: 0x2F3E3A)    // 深いチャコールグリーン
     static let accent = Color(hex: 0x7A8B7E)     // 落ち着いたセージ
+    /// セージを文字に使うときの濃い色（同じ色味。白・オフホワイトの上で 4.5:1 以上）。
+    static let accentText = Color(hex: 0x5A675D)
     static let text = Color(hex: 0x26292B)       // 濃いチャコール
     /// 補助の文字。オフホワイト地・白カードの上でも読めるよう濃いめのグレー（段階10で #8A8F93 から変更）。
     static let subtext = Color(hex: 0x5F6468)    // グレー
+    /// 部位タグなどの淡い背景（部位色をこの不透明度で重ねる）。
+    static let tagBackgroundOpacity = 0.15
 
     // 休息リングの状態色（SPEC.md §3 S21。彩度を落とした色味）
     static let restIdle = Color(hex: 0xB9BDC0)     // グレー（記録なし・今日）
@@ -78,6 +82,19 @@ enum AppAppearance {
 
 /// 文字と背景のコントラスト比（WCAG 2.x の相対輝度）。配色の回帰確認に使う。
 enum ColorContrast {
+    /// 色 fg を不透明度 opacity で背景 bg に重ねたあとの色（画面に実際に出る背景）。
+    static func composite(_ fg: Color, opacity: Double, over bg: Color) -> Color {
+        let f = components(fg), b = components(bg)
+        func mix(_ x: Double, _ y: Double) -> Double { x * opacity + y * (1 - opacity) }
+        return Color(.sRGB, red: mix(f.r, b.r), green: mix(f.g, b.g), blue: mix(f.b, b.b), opacity: 1)
+    }
+
+    static func components(_ color: Color) -> (r: Double, g: Double, b: Double) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return (Double(r), Double(g), Double(b))
+    }
+
     static func ratio(_ a: Color, _ b: Color) -> Double {
         let la = luminance(a), lb = luminance(b)
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
@@ -122,4 +139,22 @@ extension BodyPart {
         case .other: return Color(hex: 0x8A8F93)
         }
     }
+
+    /// 部位色を文字に使うときの濃い色（同じ色味）。白・オフホワイトの上でも、部位色を淡く重ねた背景の上でも 4.5:1 以上。
+    var textColor: Color {
+        switch self {
+        case .chest: return Color(hex: 0x9B4945)
+        case .back: return Color(hex: 0x466B4F)
+        case .shoulder: return Color(hex: 0x895B33)
+        case .biceps: return Color(hex: 0x7B6318)
+        case .triceps: return Color(hex: 0x596C38)
+        case .legs: return Color(hex: 0x3C6A6A)
+        case .abs: return Color(hex: 0x695D80)
+        case .cardio: return Color(hex: 0x476C76)
+        case .weightlifting, .other: return Theme.subtext
+        }
+    }
+
+    /// 部位色で塗りつぶした丸の上の文字（白では薄くなるため黒にする）。
+    static let solidTagText = Color.black
 }

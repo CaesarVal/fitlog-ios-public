@@ -93,7 +93,7 @@ struct HistorySelectView: View {
                     ForEach(entry.bodyParts, id: \.self) { part in
                         Text(part.tagCharacter)
                             .font(.caption2.bold())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(BodyPart.solidTagText)
                             .frame(width: 20, height: 20)
                             .background(part.color, in: Circle())
                     }
@@ -102,7 +102,7 @@ struct HistorySelectView: View {
                     if picked > 0 {
                         Text("\(picked)件選択")
                             .font(.caption)
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(Theme.accentText)
                     }
                     Image(systemName: isOpen ? "chevron.up" : "chevron.down")
                         .foregroundStyle(Theme.subtext)

@@ -71,6 +71,55 @@ final class AppearanceTests: XCTestCase {
         XCTAssertEqual(uiHex(nav.backgroundColor), 0xF5F3EF)
     }
 
+    // MARK: - 残っていた薄い文字（段階10のレビュー対応）
+
+    /// 文字の色 fg が、白・オフホワイト、およびそれらに色 tint を淡く重ねた背景（実際に画面に出る背景）で 4.5:1 以上。
+    private func assertReadable(_ fg: Color, tint: Color?, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        var backgrounds = [Theme.card, Theme.background]
+        if let tint {
+            backgrounds += [Theme.card, Theme.background].map {
+                ColorContrast.composite(tint, opacity: Theme.tagBackgroundOpacity, over: $0)
+            }
+        }
+        for bg in backgrounds {
+            XCTAssertGreaterThanOrEqual(ColorContrast.ratio(fg, bg), 4.5, label, file: file, line: line)
+        }
+    }
+
+    /// 部位タグ（メニュー・ルーティン・記録など）の文字は、部位色を淡く重ねた背景の上でも読める。
+    func testBodyPartTagTextOnTintedBackground() {
+        for part in BodyPart.allCases {
+            assertReadable(part.textColor, tint: part.color, "\(part)")
+        }
+    }
+
+    /// 以前の組み合わせ（部位色そのままの文字）は読みにくかった（このテストが本当に差を見ていることの確認）。
+    func testOriginalBodyPartColorWasTooLightOnTint() {
+        let tinted = ColorContrast.composite(BodyPart.biceps.color, opacity: Theme.tagBackgroundOpacity, over: Theme.card)
+        XCTAssertLessThan(ColorContrast.ratio(BodyPart.biceps.color, tinted), 4.5)
+        XCTAssertLessThan(ColorContrast.ratio(Theme.accent, Theme.card), 4.5)
+    }
+
+    /// 部位色で塗りつぶした丸（履歴の部位タグ）の上の文字。
+    func testSolidBodyPartTagText() {
+        for part in BodyPart.allCases {
+            XCTAssertGreaterThanOrEqual(ColorContrast.ratio(BodyPart.solidTagText, part.color), 4.5, "\(part)")
+        }
+    }
+
+    /// ホームの週の達成率・履歴の選択件数・休憩終了の表示（セージの文字）。
+    func testAccentText() {
+        assertReadable(Theme.accentText, tint: Theme.accent, "accentText")
+    }
+
+    /// 基調色・機能色（部位色・セージ）は変えていない。
+    func testFunctionalColorsAreKept() {
+        XCTAssertEqual(hex(Theme.accent), 0x7A8B7E)
+        let expected: [BodyPart: UInt32] = [.chest: 0xC25B56, .back: 0x5E8F6A, .shoulder: 0xD08A4E, .biceps: 0xC9A227,
+                                            .triceps: 0x8FAE5A, .legs: 0x4E8A8A, .abs: 0x8A7BA8, .cardio: 0x6FA8B8]
+        for (part, value) in expected { XCTAssertEqual(hex(part.color), value, "\(part)") }
+    }
+
     private func hex(_ color: Color) -> UInt32 { uiHex(UIColor(color)) ?? 0 }
 
     private func uiHex(_ ui: UIColor?) -> UInt32? {

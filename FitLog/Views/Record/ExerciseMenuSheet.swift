@@ -43,9 +43,9 @@ struct ExerciseMenuSheet: View {
                         if let category {
                             Text(category.tagCharacter)
                                 .font(.caption.bold())
-                                .foregroundStyle(category.color)
+                                .foregroundStyle(category.textColor)
                                 .frame(width: 22, height: 22)
-                                .background(category.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+                                .background(category.color.opacity(Theme.tagBackgroundOpacity), in: RoundedRectangle(cornerRadius: 5))
                         }
                         Text(exerciseName).font(.headline)
                     }
@@ -144,7 +144,7 @@ private struct ReplaceExercisePicker: View {
                 HStack {
                     Text(exercise.category.tagCharacter)
                         .font(.caption.bold())
-                        .foregroundStyle(exercise.category.color)
+                        .foregroundStyle(exercise.category.textColor)
                     Text(exercise.name).foregroundStyle(Theme.text)
                     Spacer()
                     Text(exercise.recordType.displayName)

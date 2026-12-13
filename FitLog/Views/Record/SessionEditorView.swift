@@ -144,7 +144,7 @@ struct SessionEditorView: View {
                 if validation.hasInvalid {
                     Text("時間を確定してください（改行キー）。形の例: 15、15:30、1:15:00")
                         .font(.caption)
-                        .foregroundStyle(BodyPart.chest.color)
+                        .foregroundStyle(BodyPart.chest.textColor)
                         .padding(.top, 8)
                 }
                 WorkoutTimerBar(session: session, restTimer: restTimer, canFinish: !validation.hasInvalid) {
@@ -192,7 +192,7 @@ private struct WorkoutTimerBar: View {
                         .foregroundStyle(Theme.subtext)
                     Text(restTimer.remaining(now: context.date).map(TimeFormat.minutesSeconds) ?? "--:--")
                         .font(.title3.monospacedDigit().bold())
-                        .foregroundStyle(restTimer.remaining(now: context.date) == 0 ? Theme.accent : Theme.text)
+                        .foregroundStyle(restTimer.remaining(now: context.date) == 0 ? Theme.accentText : Theme.text)
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .combine)
@@ -343,9 +343,9 @@ private struct WorkoutExerciseBlock: View {
             if let exercise {
                 Text(exercise.category.tagCharacter)
                     .font(.caption.bold())
-                    .foregroundStyle(exercise.category.color)
+                    .foregroundStyle(exercise.category.textColor)
                     .frame(width: 24, height: 24)
-                    .background(exercise.category.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                    .background(exercise.category.color.opacity(Theme.tagBackgroundOpacity), in: RoundedRectangle(cornerRadius: 6))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(exercise?.name ?? "（不明な種目）")

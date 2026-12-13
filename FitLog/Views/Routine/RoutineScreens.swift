@@ -302,9 +302,9 @@ private struct RoutineExerciseBlock: View {
                 if let exercise = entry.exercise {
                     Text(exercise.category.tagCharacter)
                         .font(.caption.bold())
-                        .foregroundStyle(exercise.category.color)
+                        .foregroundStyle(exercise.category.textColor)
                         .frame(width: 24, height: 24)
-                        .background(exercise.category.color.opacity(0.15), in: RoundedRectangle(cornerRadius: 6))
+                        .background(exercise.category.color.opacity(Theme.tagBackgroundOpacity), in: RoundedRectangle(cornerRadius: 6))
                 }
                 Text(entry.exercise?.name ?? "（不明な種目）")
                     .font(.headline)

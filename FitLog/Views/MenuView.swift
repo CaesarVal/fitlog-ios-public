@@ -116,9 +116,9 @@ struct MenuView: View {
         HStack(spacing: 12) {
             Text(exercise.category.tagCharacter)
                 .font(.caption.bold())
-                .foregroundStyle(exercise.category.color)
+                .foregroundStyle(exercise.category.textColor)
                 .frame(width: 28, height: 28)
-                .background(exercise.category.color.opacity(0.15), in: Circle())
+                .background(exercise.category.color.opacity(Theme.tagBackgroundOpacity), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(exercise.name)
