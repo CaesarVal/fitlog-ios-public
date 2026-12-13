@@ -20,7 +20,8 @@ struct HomeView: View {
     @State private var weekly: WeeklySummary?
     @State private var restRings: [RestRingItem] = []
     /// ホームに出すカード（S24 ダッシュボード設定の表示・並び順）。
-    @State private var cards: [DashboardCardType] = DashboardCardType.allCases
+    /// 読み込めるまではどのカードも出さない（非表示のカードを見せない）。
+    @State private var cardsState: HomeCardsState = .loading
     /// 週間目標・休息を読めなかったとき true（古い値や 0 分を出さず、再試行を案内する）。
     @State private var dashboardFailed = false
     @State private var showFabMenu = false
@@ -90,18 +91,36 @@ struct HomeView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     header
-                    ForEach(cards, id: \.self) { card in
+                    ForEach(cardsState.cards, id: \.self) { card in
                         switch card {
                         case .weightGraph: weightCard
                         case .weeklyTime: weeklyGoalCard
                         case .restRings: restRingsCard
                         }
                     }
-                    if cards.isEmpty {
+                    switch cardsState {
+                    case .loading:
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                    case .failed:
+                        HStack {
+                            Text("ホームの表示設定を読み込めませんでした")
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.subtext)
+                            Spacer()
+                            Button("再試行", action: reloadDashboard)
+                                .font(.subheadline.bold())
+                                .tint(Theme.primary)
+                        }
+                        .padding()
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                    case .loaded(let cards) where cards.isEmpty:
                         Text("表示するカードがありません。マイページの設定（ホームのダッシュボード設定）で選べます。")
                             .font(.footnote)
                             .foregroundStyle(Theme.subtext)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                    case .loaded:
+                        EmptyView()
                     }
                 }
                 .padding()
@@ -138,8 +157,8 @@ struct HomeView: View {
     /// 週間目標と休息リングを記録から読み直す。失敗したら両方を消して再試行を出す。
     private func reloadDashboard() {
         let store = WorkoutStore(context: modelContext)
-        // カードの出し分けは、読めなければ初期値（3枚とも表示）にする。
-        cards = (try? store.visibleDashboardCards()) ?? DashboardCardType.allCases
+        // カードの出し分け。読めなければどのカードも出さず、再試行を案内する。
+        cardsState = DashboardRule.homeState(Result { try store.visibleDashboardCards() })
         do {
             let summary = try store.weeklySummary(containing: Date())
             let rings = try store.restRings()

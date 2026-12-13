@@ -16,11 +16,46 @@ enum DashboardRule {
         return (kept, duplicates)
     }
 
+    /// ホームのカードの状態。設定を読めるまではどのカードも出さない（非表示にしたカードを一瞬でも見せない）。
+    static func homeState(_ result: Result<[DashboardCardType], Error>) -> HomeCardsState {
+        switch result {
+        case .success(let cards): return .loaded(cards)
+        case .failure: return .failed
+        }
+    }
+
     /// ホームに出すカード（表示するものを並び順で）。設定のない種類は初期値（表示）で末尾に並べる。
     static func visibleCards(_ rows: [DashboardCardSetting]) -> [DashboardCardType] {
         let kept = canonical(rows).kept
         let present = Set(kept.map(\.cardType))
         return kept.filter(\.isVisible).map(\.cardType) + DashboardCardType.allCases.filter { !present.contains($0) }
+    }
+}
+
+/// ホームのカードの出し分けの状態（S24）。
+enum HomeCardsState: Equatable {
+    /// まだ読み込んでいない。カードは出さない。
+    case loading
+    /// 読み込めた。この順で出す（空なら案内文）。
+    case loaded([DashboardCardType])
+    /// 読み込めなかった。カードは出さず、再試行を案内する。
+    case failed
+
+    /// 出すカード（読み込めるまでは空）。
+    var cards: [DashboardCardType] {
+        if case .loaded(let cards) = self { return cards }
+        return []
+    }
+}
+
+/// 休憩タイマー通知を予約してよいかの規則（S23）。
+enum RestNotificationRule {
+    /// 設定の読み込み結果から決める。読めて設定がない（初期状態）ときだけ既定のオン。読めなければ予約しない。
+    static func enabled(_ result: Result<Bool?, Error>) -> Bool {
+        switch result {
+        case .success(let value): return value ?? true
+        case .failure: return false
+        }
     }
 }
 

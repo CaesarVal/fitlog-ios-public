@@ -114,4 +114,39 @@ final class SettingsTests: XCTestCase {
         XCTAssertGreaterThan(b.order, a.order)
         XCTAssertEqual(try store.visibleDashboardCards(), [.weeklyTime, .restRings])
     }
+
+    // MARK: - レビュー対応: 読み込み前・失敗時の扱い
+
+    func testHomeShowsNoCardsUntilSettingsLoad() throws {
+        // 読み込む前・読み込みに失敗したときは、どのカードも出さない（非表示の体重などを見せない）
+        XCTAssertEqual(HomeCardsState.loading.cards, [])
+        XCTAssertEqual(DashboardRule.homeState(.failure(CocoaError(.fileReadUnknown))), .failed)
+        XCTAssertEqual(HomeCardsState.failed.cards, [])
+
+        // 読み込めたら設定どおり（体重を非表示にしていれば出さない）
+        let cards = try store.dashboardCards()
+        XCTAssertTrue(store.setCardVisibleAndSave(cards[0], visible: false))
+        let state = DashboardRule.homeState(Result { try store.visibleDashboardCards() })
+        XCTAssertEqual(state, .loaded([.weeklyTime, .restRings]))
+        XCTAssertFalse(state.cards.contains(.weightGraph))
+
+        // 再試行で読めれば表示に戻る（失敗から回復）
+        var current = DashboardRule.homeState(.failure(CocoaError(.fileReadUnknown)))
+        XCTAssertEqual(current.cards, [])
+        current = DashboardRule.homeState(Result { try store.visibleDashboardCards() })
+        XCTAssertEqual(current.cards, [.weeklyTime, .restRings])
+    }
+
+    func testRestNotificationNotScheduledWhenSettingUnreadable() throws {
+        // 読み込みに失敗したら予約しない
+        XCTAssertFalse(RestNotificationRule.enabled(.failure(CocoaError(.fileReadUnknown))))
+        // 正常に読めて設定がない初期状態だけ既定のオン
+        XCTAssertTrue(RestNotificationRule.enabled(.success(nil)))
+        XCTAssertTrue(store.restTimerNotificationEnabled())
+        // 設定があればその値
+        XCTAssertFalse(RestNotificationRule.enabled(.success(false)))
+        XCTAssertTrue(RestNotificationRule.enabled(.success(true)))
+        XCTAssertTrue(store.setRestTimerNotificationAndSave(false))
+        XCTAssertFalse(store.restTimerNotificationEnabled())
+    }
 }

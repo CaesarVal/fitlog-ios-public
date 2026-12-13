@@ -231,9 +231,10 @@ extension WorkoutStore {
         if members.count == 1 { members[0].supersetGroupId = nil }
     }
 
-    /// 休憩タイマーの通知を出してよいか（S23。設定がなければオン）。
+    /// 休憩タイマーの通知を出してよいか（S23）。正常に読めて設定がない初期状態だけオン。
+    /// 読み込みに失敗したら false（オフにしていても予約してしまうのを防ぐ）。
     func restTimerNotificationEnabled() -> Bool {
-        (try? context.fetch(FetchDescriptor<NotificationSetting>()).first?.restTimerEnabled) ?? true
+        RestNotificationRule.enabled(Result { try context.fetch(FetchDescriptor<NotificationSetting>()).first?.restTimerEnabled })
     }
 }
 
