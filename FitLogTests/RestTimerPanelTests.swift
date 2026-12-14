@@ -707,6 +707,8 @@ final class RestTimerPanelTests: XCTestCase {
         let center = FakeCenter(), clock = Clock(start)
         let controller = makeController(center: center, clock: clock, activity: LiveActivityProbe())
         controller.start(seconds: 120, exerciseName: nil)
+        await settle(controller)
+        XCTAssertEqual(interval(center.added.last), 120)   // 通知は開始＋120秒（表示の修正でずらさない）
         let stale = start.addingTimeInterval(-0.6)   // 描き直しの時刻が開始より少し前
         let bar = controller.timer.displayRemaining(drawnAt: stale, now: clock.now)
         let panel = RestPanelState(remaining: controller.timer.displayRemaining(drawnAt: stale, now: clock.now),
@@ -717,7 +719,5 @@ final class RestTimerPanelTests: XCTestCase {
         clock.now = start.addingTimeInterval(1)
         XCTAssertEqual(controller.timer.displayRemaining(drawnAt: clock.now, now: clock.now).map(TimeFormat.minutesSeconds), "01:59")
         XCTAssertEqual(controller.timer.endDate, start.addingTimeInterval(120))
-        await settle(controller)
-        XCTAssertEqual(interval(center.added.last), 120)
     }
 }
