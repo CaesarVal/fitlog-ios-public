@@ -10,9 +10,9 @@ struct SessionEditorView: View {
     @Environment(AppNavigator.self) private var navigator
     @Query private var sessions: [WorkoutSession]
     @Query(sort: \WorkoutExercise.order) private var allItems: [WorkoutExercise]
-    @State private var restTimer = RestTimer()
-    /// 休憩通知（アプリで1つ。画面を閉じて開き直しても、前の予約を取り消せる）。
-    private var notifier: RestNotifier { RestNotifier.shared }
+    /// 休憩タイマー（下部バーと拡大表示が同じものを見る）。通知とアラーム音の予約もここでまとめる。
+    @State private var rest = RestTimerController()
+    @State private var showRestPanel = false
     @State private var confirmDeleteAll = false
     @State private var saveError: String?
     @State private var otherActiveId: UUID?
@@ -79,8 +79,8 @@ struct SessionEditorView: View {
                     saveError = "記録を削除できませんでした。もう一度お試しください。"
                     return
                 }
-                restTimer.stop()
-                notifier.cancel()
+                rest.stop()
+                showRestPanel = false
                 navigator.pop()
             }
             Button("キャンセル", role: .cancel) {}
@@ -101,16 +101,27 @@ struct SessionEditorView: View {
             Text("同時に2つのトレーニングは開始できません。実施中の記録を終えてから開始してください。")
         }
         .environment(validation)
+        .onAppear(perform: loadRestSettings)
+        .sheet(isPresented: $showRestPanel) {
+            RestTimerPanel(controller: rest)
+                .presentationDetents([.medium, .large])
+        }
     }
 
-    /// セットを完了したら休憩を始め、終わる時刻に通知を予約する（SPEC.md §8、S23）。
+    /// 休憩タイマーの設定と通知設定を読み直す（設定画面で変えた分も反映する）。読めなければ鳴らさない・拡大しない。
+    private func loadRestSettings() {
+        rest.apply(settings: (try? store.restTimerSettings()) ?? .unreadable,
+                   notificationsEnabled: store.restTimerNotificationEnabled())
+    }
+
+    /// セットを完了したら休憩を始め、終わる時刻に通知とアラーム音を予約する（SPEC.md §8、S23）。
+    /// 設定の「セット完了時に自動で拡大」がオンなら、拡大表示を開く。
     private func startRest(for item: WorkoutExercise) {
-        restTimer.start(seconds: item.restSec)
+        loadRestSettings()
         let name = try? store.fetchExercise(id: item.exerciseId)?.name
-        let enabled = store.restTimerNotificationEnabled()
-        // 画面のタイマーと同じ終了時刻に合わせる
-        let endDate = restTimer.endDate
-        Task { await notifier.schedule(until: endDate, exerciseName: name, enabled: enabled) }
+        if rest.start(seconds: item.restSec, exerciseName: name) {
+            showRestPanel = true
+        }
     }
 
     // MARK: - 下部バー
@@ -147,13 +158,14 @@ struct SessionEditorView: View {
                         .foregroundStyle(BodyPart.chest.textColor)
                         .padding(.top, 8)
                 }
-                WorkoutTimerBar(session: session, restTimer: restTimer, canFinish: !validation.hasInvalid) {
+                WorkoutTimerBar(session: session, restTimer: rest.timer, canFinish: !validation.hasInvalid,
+                                onTapRest: { showRestPanel = true }) {
                     guard store.finishAndSave(session) else {
                         saveError = "入力はそのままです。もう一度「終了」を押してください。"
                         return
                     }
-                    restTimer.stop()
-                    notifier.cancel()
+                    rest.stop()
+                    showRestPanel = false
                     navigator.showDetail(sessionId: session.id)
                 }
             }
@@ -181,21 +193,28 @@ private struct WorkoutTimerBar: View {
     let session: WorkoutSession
     let restTimer: RestTimer
     let canFinish: Bool
+    /// 休憩タイマーをタップしたら拡大表示を開く。
+    let onTapRest: () -> Void
     let onFinish: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             HStack(spacing: 12) {
-                VStack(spacing: 2) {
-                    Label("休憩タイマー", systemImage: "timer")
-                        .font(.caption)
-                        .foregroundStyle(Theme.subtext)
-                    Text(restTimer.remaining(now: context.date).map(TimeFormat.minutesSeconds) ?? "--:--")
-                        .font(.title3.monospacedDigit().bold())
-                        .foregroundStyle(restTimer.remaining(now: context.date) == 0 ? Theme.accentText : Theme.text)
+                Button(action: onTapRest) {
+                    VStack(spacing: 2) {
+                        Label("休憩タイマー", systemImage: "timer")
+                            .font(.caption)
+                            .foregroundStyle(Theme.subtext)
+                        Text(restTimer.remaining(now: context.date).map(TimeFormat.minutesSeconds) ?? "--:--")
+                            .font(.title3.monospacedDigit().bold())
+                            .foregroundStyle(restTimer.remaining(now: context.date) == 0 ? Theme.accentText : Theme.text)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
+                .accessibilityHint("大きく表示して、時間の調整やスキップができます")
 
                 VStack(spacing: 2) {
                     Text("総時間")

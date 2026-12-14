@@ -57,8 +57,8 @@ final class RestAlarm {
     static let shared = RestAlarm()
 
     private let now: () -> Date
-    private let isActive: () -> Bool
-    private let play: (Float) -> Void
+    private let isActive: @MainActor () -> Bool
+    private let play: @MainActor (Float) -> Void
     private let sleep: (TimeInterval) async -> Void
     /// 予約・取り消しのたびに進める。
     private(set) var generation = 0
@@ -69,8 +69,8 @@ final class RestAlarm {
     static let lateTolerance: TimeInterval = 1.5
 
     init(now: @escaping () -> Date = Date.init,
-         isActive: @escaping () -> Bool = { UIApplication.shared.applicationState == .active },
-         play: @escaping (Float) -> Void = { RestAlarm.playBeep(volume: $0) },
+         isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
+         play: @escaping @MainActor (Float) -> Void = { RestAlarm.playBeep(volume: $0) },
          sleep: @escaping (TimeInterval) async -> Void = { seconds in
              try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
          }) {
@@ -166,13 +166,16 @@ final class RestTimerController {
     @ObservationIgnored private let now: () -> Date
     /// 直近の通知の予約（テストで終わりを待つため）。
     @ObservationIgnored private(set) var lastSchedule: Task<Bool, Never>?
+    /// 直近のアラーム音の予約（テストで終わりを待つため）。
+    var alarmTaskForTesting: Task<Void, Never>? { alarm.lastTask }
 
     /// 手動開始の秒数の上限（99分59秒）。
     static let maxManualSeconds = 5999
 
-    init(notifier: RestNotifier = .shared, alarm: RestAlarm = .shared, now: @escaping () -> Date = Date.init) {
-        self.notifier = notifier
-        self.alarm = alarm
+    /// notifier・alarm を省くと、アプリで共有の1つを使う（画面を開き直しても前の予約を取り消せる）。
+    init(notifier: RestNotifier? = nil, alarm: RestAlarm? = nil, now: @escaping () -> Date = Date.init) {
+        self.notifier = notifier ?? .shared
+        self.alarm = alarm ?? .shared
         self.now = now
     }
 
