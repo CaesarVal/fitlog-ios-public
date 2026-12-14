@@ -71,7 +71,7 @@ extension WorkoutStore {
     }
 }
 
-/// アプリを開いているときの休憩終了のアラーム音（通知の音とは別。前面では通知は音なしのバナーになる）。
+/// アプリを開いているときの休憩終了の振動とアラーム音（iOS の通知とは別）。
 /// - 終了時刻に一度だけ鳴らす。取り消し・予約し直しで古い予約は鳴らさない（世代番号）。
 /// - アプリが前面でないとき、または終了時刻から遅れて目覚めたとき（バックグラウンドから戻ったなど）は鳴らさない。
 ///   そのときは通知の音が鳴る（または鳴った）ので、二重にしない。
@@ -84,6 +84,7 @@ final class RestAlarm {
     private let now: () -> Date
     private let isActive: @MainActor () -> Bool
     private let play: @MainActor (Float) -> Void
+    private let vibrate: @MainActor () -> Void
     private let sleep: (TimeInterval) async -> Void
     /// 予約・取り消しのたびに進める。
     private(set) var generation = 0
@@ -100,12 +101,14 @@ final class RestAlarm {
     init(now: @escaping () -> Date = Date.init,
          isActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
          play: @escaping @MainActor (Float) -> Void = { RestAlarm.playBeep(volume: $0) },
+         vibrate: @escaping @MainActor () -> Void = { UINotificationFeedbackGenerator().notificationOccurred(.success) },
          sleep: @escaping (TimeInterval) async -> Void = { seconds in
              try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
          }) {
         self.now = now
         self.isActive = isActive
         self.play = play
+        self.vibrate = vibrate
         self.sleep = sleep
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -135,10 +138,10 @@ final class RestAlarm {
         return foregroundedAt > endDate
     }
 
-    /// 終了時刻に鳴らす予約をする（前の予約は取り消す）。オフ・終了時刻なし・過ぎているときは予約しない。
-    func schedule(until endDate: Date?, enabled: Bool, volume: Double) {
+    /// 終了時刻に振動を予約する。音がオンなら音も鳴らす。終了時刻なし・過ぎているときは予約しない。
+    func schedule(until endDate: Date?, soundEnabled: Bool, volume: Double) {
         cancel()
-        guard enabled, let endDate, endDate > now() else { return }
+        guard let endDate, endDate > now() else { return }
         let mine = generation
         let level = Float(RestTimerSettings.clampVolume(volume))
         lastTask = Task { [weak self] in
@@ -147,7 +150,8 @@ final class RestAlarm {
             guard mine == self.generation else { return }
             guard self.now().timeIntervalSince(endDate) < Self.lateTolerance, self.isActive(),
                   !self.wasInBackground(at: endDate) else { return }
-            self.play(level)
+            self.vibrate()
+            if soundEnabled { self.play(level) }
         }
     }
 
@@ -302,7 +306,7 @@ final class RestTimerController {
     /// 今の終了時刻で、通知とアラーム音を予約し直す（前の予約は取り消される）。
     private func reschedule() {
         let end = timer.endDate
-        alarm.schedule(until: end, enabled: settings.alarmSoundEnabled, volume: settings.volume)
+        alarm.schedule(until: end, soundEnabled: settings.alarmSoundEnabled, volume: settings.volume)
         let name = exerciseName, enabled = notificationsEnabled, sound = settings.alarmSoundEnabled
         let notifier = notifier
         scheduleGeneration += 1

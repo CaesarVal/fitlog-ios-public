@@ -49,6 +49,7 @@ final class RestTimerPanelTests: XCTestCase {
         var clock: Date
         var active = true
         var played: [Float] = []
+        var vibrations = 0
         /// 目覚めが遅れる秒数（バックグラウンドから戻ったときなど）。
         var lateBy: TimeInterval = 0
         init(clock: Date) { self.clock = clock }
@@ -58,6 +59,7 @@ final class RestTimerPanelTests: XCTestCase {
             RestAlarm(now: { MainActor.assumeIsolated { self.clock } },
                       isActive: { self.active },
                       play: { self.played.append($0) },
+                      vibrate: { self.vibrations += 1 },
                       sleep: { seconds in await self.advance(seconds) })
         }
 
@@ -112,6 +114,7 @@ final class RestTimerPanelTests: XCTestCase {
         XCTAssertNotNil(center.added.last?.content.sound)
         await controller.alarmTaskForTesting?.value
         XCTAssertEqual(probe.played, [0.8])
+        XCTAssertEqual(probe.vibrations, 1)
     }
 
     /// ±10秒で終了時刻が変わったら、通知を予約し直す（前の予約は残さない）。種目の休憩時間は変えない。
@@ -212,6 +215,7 @@ final class RestTimerPanelTests: XCTestCase {
         XCTAssertNil(center.added.last?.content.sound)
         await controller.alarmTaskForTesting?.value
         XCTAssertTrue(probe.played.isEmpty)
+        XCTAssertEqual(probe.vibrations, 1)
 
         let center2 = FakeCenter(), probe2 = AlarmProbe(clock: start)
         let controller2 = makeController(center: center2, probe: probe2)
@@ -223,6 +227,7 @@ final class RestTimerPanelTests: XCTestCase {
         XCTAssertTrue(center2.added.isEmpty)
         await controller2.alarmTaskForTesting?.value
         XCTAssertEqual(probe2.played, [0.5])
+        XCTAssertEqual(probe2.vibrations, 1)
     }
 
     // MARK: - アラーム音（二重に鳴らさない）
@@ -233,29 +238,33 @@ final class RestTimerPanelTests: XCTestCase {
         let background = AlarmProbe(clock: start)
         background.active = false
         let alarm1 = background.make()
-        alarm1.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 1)
+        alarm1.schedule(until: start.addingTimeInterval(30), soundEnabled: true, volume: 1)
         await alarm1.lastTask?.value
         XCTAssertTrue(background.played.isEmpty)
+        XCTAssertEqual(background.vibrations, 0)
 
         let late = AlarmProbe(clock: start)
         late.lateBy = 5
         let alarm2 = late.make()
-        alarm2.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 1)
+        alarm2.schedule(until: start.addingTimeInterval(30), soundEnabled: true, volume: 1)
         await alarm2.lastTask?.value
         XCTAssertTrue(late.played.isEmpty)
+        XCTAssertEqual(late.vibrations, 0)
 
         let cancelled = AlarmProbe(clock: start)
         let alarm3 = cancelled.make()
-        alarm3.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 1)
+        alarm3.schedule(until: start.addingTimeInterval(30), soundEnabled: true, volume: 1)
         alarm3.cancel()
         await alarm3.lastTask?.value
         XCTAssertTrue(cancelled.played.isEmpty)
+        XCTAssertEqual(cancelled.vibrations, 0)
 
         let onTime = AlarmProbe(clock: start)
         let alarm4 = onTime.make()
-        alarm4.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 2)
+        alarm4.schedule(until: start.addingTimeInterval(30), soundEnabled: true, volume: 2)
         await alarm4.lastTask?.value
         XCTAssertEqual(onTime.played, [1])   // 音量は 0〜1 に収める
+        XCTAssertEqual(onTime.vibrations, 1)
     }
 
     /// アプリを開いている間の休憩通知は音なしのバナー（音はアプリのアラームが鳴らす）。ほかの通知は音あり。
@@ -354,11 +363,12 @@ final class RestTimerPanelTests: XCTestCase {
         let probe = AlarmProbe(clock: start)
         probe.lateBy = 0.5
         let alarm = probe.make()
-        alarm.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 1)
+        alarm.schedule(until: start.addingTimeInterval(30), soundEnabled: true, volume: 1)
         alarm.noteDidEnterBackground(at: start.addingTimeInterval(20))
         alarm.noteWillEnterForeground(at: start.addingTimeInterval(30.3))
         await alarm.lastTask?.value
         XCTAssertTrue(probe.played.isEmpty)
+        XCTAssertEqual(probe.vibrations, 0)
     }
 
     /// 終了前に前面へ戻っていれば、終了時刻に鳴らす。
@@ -366,11 +376,12 @@ final class RestTimerPanelTests: XCTestCase {
     func testReturnBeforeEndRings() async {
         let probe = AlarmProbe(clock: start)
         let alarm = probe.make()
-        alarm.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 1)
+        alarm.schedule(until: start.addingTimeInterval(30), soundEnabled: true, volume: 1)
         alarm.noteDidEnterBackground(at: start.addingTimeInterval(10))
         alarm.noteWillEnterForeground(at: start.addingTimeInterval(29.9))
         await alarm.lastTask?.value
         XCTAssertEqual(probe.played, [1])
+        XCTAssertEqual(probe.vibrations, 1)
     }
 
     // MARK: - レビュー対応: 設定は下書きで編集し、「設定」で一括保存
