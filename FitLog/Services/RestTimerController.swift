@@ -23,6 +23,21 @@ struct RestTimerSettings: Equatable {
     }
 }
 
+/// 「休憩タイマーの設定」の下書き。シートの中だけで変え、「設定」を押すまで保存も予約の変更もしない。
+struct RestTimerSettingsDraft: Equatable {
+    /// シートを開いたときの設定。
+    let original: RestTimerSettings
+    /// 編集中の値。
+    var value: RestTimerSettings
+
+    init(_ settings: RestTimerSettings) {
+        original = settings
+        value = settings
+    }
+
+    var hasChanges: Bool { value != original }
+}
+
 extension WorkoutStore {
     /// 休憩タイマーの設定。アラーム音を一度も設定していない（以前からの利用者）なら、通知設定のオン／オフに従う。
     func restTimerSettings() throws -> RestTimerSettings {
@@ -30,6 +45,14 @@ extension WorkoutStore {
         return RestTimerSettings(autoExpand: setting.restAutoExpand,
                                  alarmSoundEnabled: setting.restAlarmSoundEnabled ?? setting.restTimerEnabled,
                                  volume: RestTimerSettings.clampVolume(setting.restAlarmVolume))
+    }
+
+    /// 下書きを一括で保存し、保存できたら休憩中の予約（通知の音・アラーム音）に反映する。失敗したら何も変えずに false。
+    @MainActor
+    func commitRestTimerSettings(_ draft: RestTimerSettingsDraft, to controller: RestTimerController) -> Bool {
+        guard saveRestTimerSettings(draft.value) else { return false }
+        controller.apply(settings: draft.value, notificationsEnabled: restTimerNotificationEnabled())
+        return true
     }
 
     /// 休憩タイマーの設定を保存する。失敗したら元に戻して false。通知設定（restTimerEnabled）は変えない。
@@ -52,6 +75,8 @@ extension WorkoutStore {
 /// - 終了時刻に一度だけ鳴らす。取り消し・予約し直しで古い予約は鳴らさない（世代番号）。
 /// - アプリが前面でないとき、または終了時刻から遅れて目覚めたとき（バックグラウンドから戻ったなど）は鳴らさない。
 ///   そのときは通知の音が鳴る（または鳴った）ので、二重にしない。
+/// - 終了時刻にアプリがバックグラウンドだったときは、遅れが短くても（すぐに戻っても）鳴らさない。
+///   終了時刻より前に前面へ戻っていれば鳴らす。
 @MainActor
 final class RestAlarm {
     static let shared = RestAlarm()
@@ -64,6 +89,10 @@ final class RestAlarm {
     private(set) var generation = 0
     /// 直近の予約（テストで終わりを待つため）。
     private(set) var lastTask: Task<Void, Never>?
+    /// 直近にバックグラウンドへ入った時刻。
+    private(set) var backgroundedAt: Date?
+    /// その後に前面へ戻った時刻（まだ戻っていなければ nil）。
+    private(set) var foregroundedAt: Date?
 
     /// 終了時刻からこれ以上遅れて目覚めたら鳴らさない（秒）。
     static let lateTolerance: TimeInterval = 1.5
@@ -78,6 +107,32 @@ final class RestAlarm {
         self.isActive = isActive
         self.play = play
         self.sleep = sleep
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteDidEnterBackground() }
+        }
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.noteWillEnterForeground() }
+        }
+    }
+
+    /// アプリがバックグラウンドへ入った。
+    func noteDidEnterBackground(at date: Date? = nil) {
+        backgroundedAt = date ?? now()
+        foregroundedAt = nil
+    }
+
+    /// アプリが前面へ戻る。
+    func noteWillEnterForeground(at date: Date? = nil) {
+        guard backgroundedAt != nil else { return }
+        foregroundedAt = date ?? now()
+    }
+
+    /// 終了時刻にアプリがバックグラウンドだったか（そのときは通知が鳴っているので、戻ってもアプリでは鳴らさない）。
+    func wasInBackground(at endDate: Date) -> Bool {
+        guard let backgroundedAt, backgroundedAt <= endDate else { return false }
+        guard let foregroundedAt else { return true }
+        return foregroundedAt > endDate
     }
 
     /// 終了時刻に鳴らす予約をする（前の予約は取り消す）。オフ・終了時刻なし・過ぎているときは予約しない。
@@ -90,7 +145,8 @@ final class RestAlarm {
             guard let self else { return }
             await self.sleep(endDate.timeIntervalSince(self.now()))
             guard mine == self.generation else { return }
-            guard self.now().timeIntervalSince(endDate) < Self.lateTolerance, self.isActive() else { return }
+            guard self.now().timeIntervalSince(endDate) < Self.lateTolerance, self.isActive(),
+                  !self.wasInBackground(at: endDate) else { return }
             self.play(level)
         }
     }

@@ -5,25 +5,28 @@ import SwiftData
 /// - 下部バーと同じタイマー（同じ終了時刻）を見る。閉じても休憩は続く
 /// - 休憩中: 大きな残り時間、−10秒／＋10秒（今回の休憩だけ）、スキップ
 /// - 休憩していないとき: 手動で始める秒数を −10秒／＋10秒で決めて「開始」
-/// - 左上の歯車から「休憩タイマーの設定」を開く
+/// - 左上の歯車から「休憩タイマーの設定」（下部シート）を開く
+/// - 中サイズのシートや文字を大きくしたときも操作が切れないよう、中身はスクロールできる
 struct RestTimerPanel: View {
     let controller: RestTimerController
     @Environment(\.dismiss) private var dismiss
+    @State private var showSettings = false
 
     var body: some View {
         NavigationStack {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                content(now: context.date)
+            ScrollView {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    content(now: context.date)
+                }
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
             .background(Theme.background)
             .navigationTitle("休憩タイマー")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink {
-                        RestTimerSettingsView(controller: controller)
-                    } label: {
+                    Button { showSettings = true } label: {
                         Image(systemName: "gearshape")
                     }
                     .accessibilityLabel("休憩タイマーの設定")
@@ -31,6 +34,10 @@ struct RestTimerPanel: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("閉じる") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showSettings) {
+                RestTimerSettingsSheet(controller: controller)
+                    .presentationDetents([.medium, .large])
             }
         }
     }
@@ -127,89 +134,124 @@ struct RestPanelState: Equatable {
     }
 }
 
-/// 休憩タイマーの設定（拡大表示の歯車から）。変えるとすぐ保存し、休憩中なら予約し直す。
+/// 休憩タイマーの設定（拡大表示の歯車から開く下部シート）。
+/// シートの中の下書きだけを変え、「設定」で一括保存して休憩中の予約に反映する。
+/// 「キャンセル」・×・下へのスワイプで閉じたときは、下書きを捨てる（保存も予約の変更もしない）。
+/// 「音を確かめる」だけは、その場で下書きの音量で鳴らす（保存はしない）。
 /// 通知のオン／オフは S23 通知設定のまま（ここでは変えない）。
-struct RestTimerSettingsView: View {
+struct RestTimerSettingsSheet: View {
     let controller: RestTimerController
     @Environment(\.modelContext) private var modelContext
-    @State private var settings: RestTimerSettings = .default
-    @State private var volume: Double = RestTimerSettings.default.volume
-    @State private var loaded = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: RestTimerSettingsDraft?
     @State private var loadFailed = false
     @State private var saveFailed = false
 
     private var store: WorkoutStore { WorkoutStore(context: modelContext) }
 
     var body: some View {
-        Group {
-            if loadFailed {
-                LoadFailedView(retry: reload)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    Section {
-                        Toggle("セット完了時に自動で拡大", isOn: Binding(
-                            get: { settings.autoExpand },
-                            set: { var next = settings; next.autoExpand = $0; save(next) }
-                        ))
-                    } footer: {
-                        Text("オンにすると、セットを完了して休憩が始まったときに、この大きな表示が開きます。")
-                    }
-                    Section {
-                        Toggle("アラーム音", isOn: Binding(
-                            get: { settings.alarmSoundEnabled },
-                            set: { var next = settings; next.alarmSoundEnabled = $0; save(next) }
-                        ))
-                        HStack(spacing: 12) {
-                            Image(systemName: "speaker.fill")
-                                .foregroundStyle(Theme.subtext)
-                            Slider(value: $volume, in: 0...1, onEditingChanged: { editing in
-                                guard !editing else { return }
-                                var next = settings
-                                next.volume = volume
-                                save(next)
-                            })
-                            .accessibilityLabel("アラーム音の音量")
-                            Image(systemName: "speaker.wave.3.fill")
-                                .foregroundStyle(Theme.subtext)
-                        }
-                        .disabled(!settings.alarmSoundEnabled)
-                        Button("音を確かめる") { RestAlarm.playBeep(volume: Float(volume)) }
-                            .disabled(!settings.alarmSoundEnabled)
-                    } footer: {
-                        Text("音量は、アプリを開いているときに鳴る音に使います。アプリを閉じているときは通知の音が鳴り、その音量は端末の設定に従います。消音モードのときは鳴りません。")
-                    }
+        NavigationStack {
+            Group {
+                if loadFailed {
+                    LoadFailedView(retry: reload)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let draft {
+                    form(draft)
+                } else {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .themedListBackground()
-                .disabled(!loaded)
             }
+            .background(Theme.background)
+            .navigationTitle("休憩タイマーの設定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("閉じる（変更を保存しない）")
+                }
+            }
+            .safeAreaInset(edge: .bottom) { buttons }
         }
-        .background(Theme.background)
-        .navigationTitle("休憩タイマーの設定")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear(perform: reload)
+        .onAppear { if draft == nil { reload() } }
         .alert("保存できませんでした", isPresented: $saveFailed) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("もう一度お試しください。")
+            Text("変更はまだ反映していません。もう一度「設定」を押してください。")
         }
     }
 
-    private func save(_ next: RestTimerSettings) {
-        guard store.saveRestTimerSettings(next) else {
-            volume = settings.volume
+    private func form(_ current: RestTimerSettingsDraft) -> some View {
+        List {
+            Section {
+                Toggle("セット完了時に自動で拡大", isOn: binding(\.autoExpand))
+            } footer: {
+                Text("オンにすると、セットを完了して休憩が始まったときに、休憩タイマーの大きな表示が開きます。")
+            }
+            Section {
+                Toggle("アラーム音", isOn: binding(\.alarmSoundEnabled))
+                HStack(spacing: 12) {
+                    Image(systemName: "speaker.fill")
+                        .foregroundStyle(Theme.subtext)
+                    Slider(value: binding(\.volume), in: 0...1)
+                        .accessibilityLabel("アラーム音の音量")
+                    Image(systemName: "speaker.wave.3.fill")
+                        .foregroundStyle(Theme.subtext)
+                }
+                .disabled(!current.value.alarmSoundEnabled)
+                Button("音を確かめる") { RestAlarm.playBeep(volume: Float(current.value.volume)) }
+                    .disabled(!current.value.alarmSoundEnabled)
+            } footer: {
+                Text("音量は、アプリを開いているときに鳴る音に使います。アプリを閉じているときは通知の音が鳴り、その音量は端末の設定に従います（端末の音量は変えません）。消音モードのときは鳴りません。")
+            }
+        }
+        .themedListBackground()
+    }
+
+    /// 下部の「キャンセル」「設定」。シートが中サイズでも常に見えるよう、一覧の外に置く。
+    private var buttons: some View {
+        HStack(spacing: 12) {
+            Button { dismiss() } label: {
+                Text("キャンセル")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(Theme.text)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.subtext.opacity(0.4)))
+            }
+            Button(action: commit) {
+                Text("設定")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(Theme.onPrimary)
+                    .background(draft == nil ? Theme.subtext : Theme.primary, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .disabled(draft == nil)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(Theme.background)
+    }
+
+    private func binding<T>(_ keyPath: WritableKeyPath<RestTimerSettings, T>) -> Binding<T> {
+        Binding(
+            get: { draft?.value[keyPath: keyPath] ?? RestTimerSettings.default[keyPath: keyPath] },
+            set: { draft?.value[keyPath: keyPath] = $0 }
+        )
+    }
+
+    private func commit() {
+        guard let draft else { return }
+        guard store.commitRestTimerSettings(draft, to: controller) else {
             saveFailed = true
             return
         }
-        settings = next
-        controller.apply(settings: next, notificationsEnabled: store.restTimerNotificationEnabled())
+        dismiss()
     }
 
     private func reload() {
         do {
-            settings = try store.restTimerSettings()
-            volume = settings.volume
-            loaded = true
+            draft = RestTimerSettingsDraft(try store.restTimerSettings())
             loadFailed = false
         } catch {
             loadFailed = true

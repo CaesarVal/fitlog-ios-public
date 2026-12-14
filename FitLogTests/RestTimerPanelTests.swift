@@ -326,4 +326,112 @@ final class RestTimerPanelTests: XCTestCase {
         XCTAssertFalse(failing.saveRestTimerSettings(RestTimerSettings(autoExpand: true, alarmSoundEnabled: false, volume: 0.1)))
         XCTAssertEqual(try store.restTimerSettings(), .default)
     }
+
+    // MARK: - レビュー対応: 終了時にバックグラウンドだったら戻っても鳴らさない
+
+    /// 境界: 終了時刻にバックグラウンドなら（すぐ戻っても）鳴らさない。終了前に戻っていれば鳴らす。
+    @MainActor
+    func testBackgroundAtEndBoundaries() {
+        let alarm = AlarmProbe(clock: start).make()
+        let end = start.addingTimeInterval(30)
+        XCTAssertFalse(alarm.wasInBackground(at: end))                    // 一度も裏に行っていない
+        alarm.noteDidEnterBackground(at: start.addingTimeInterval(10))
+        XCTAssertTrue(alarm.wasInBackground(at: end))                     // 裏のまま終了
+        alarm.noteWillEnterForeground(at: end.addingTimeInterval(0.3))
+        XCTAssertTrue(alarm.wasInBackground(at: end))                     // 終了後すぐ戻った
+        alarm.noteDidEnterBackground(at: start.addingTimeInterval(10))
+        alarm.noteWillEnterForeground(at: end.addingTimeInterval(-0.1))
+        XCTAssertFalse(alarm.wasInBackground(at: end))                    // 終了の直前に戻った
+        alarm.noteDidEnterBackground(at: end)
+        XCTAssertTrue(alarm.wasInBackground(at: end))                     // ちょうど終了時刻に裏へ
+        alarm.noteDidEnterBackground(at: end.addingTimeInterval(0.1))
+        XCTAssertFalse(alarm.wasInBackground(at: end))                    // 終了のあとで裏へ
+    }
+
+    /// 終了時刻に裏にいて、終了の 0.5 秒後（1.5 秒以内）に戻って目覚めても鳴らさない（通知の音と重ねない）。
+    @MainActor
+    func testQuickReturnAfterBackgroundEndDoesNotRing() async {
+        let probe = AlarmProbe(clock: start)
+        probe.lateBy = 0.5
+        let alarm = probe.make()
+        alarm.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 1)
+        alarm.noteDidEnterBackground(at: start.addingTimeInterval(20))
+        alarm.noteWillEnterForeground(at: start.addingTimeInterval(30.3))
+        await alarm.lastTask?.value
+        XCTAssertTrue(probe.played.isEmpty)
+    }
+
+    /// 終了前に前面へ戻っていれば、終了時刻に鳴らす。
+    @MainActor
+    func testReturnBeforeEndRings() async {
+        let probe = AlarmProbe(clock: start)
+        let alarm = probe.make()
+        alarm.schedule(until: start.addingTimeInterval(30), enabled: true, volume: 1)
+        alarm.noteDidEnterBackground(at: start.addingTimeInterval(10))
+        alarm.noteWillEnterForeground(at: start.addingTimeInterval(29.9))
+        await alarm.lastTask?.value
+        XCTAssertEqual(probe.played, [1])
+    }
+
+    // MARK: - レビュー対応: 設定は下書きで編集し、「設定」で一括保存
+
+    /// 下書きを変えても「設定」を押すまで、保存・休憩中の予約・音の設定は変わらない。破棄すれば何も残らない。
+    @MainActor
+    func testDraftDoesNotChangeAnythingUntilCommit() async throws {
+        let center = FakeCenter(), probe = AlarmProbe(clock: start)
+        let controller = makeController(center: center, probe: probe)
+        controller.apply(settings: try store.restTimerSettings(), notificationsEnabled: true)
+        controller.start(seconds: 30, exerciseName: nil)
+        await settle(controller)
+        let requests = center.added.count
+
+        var draft = RestTimerSettingsDraft(try store.restTimerSettings())
+        draft.value.autoExpand = true
+        draft.value.alarmSoundEnabled = false
+        draft.value.volume = 0.2
+        XCTAssertTrue(draft.hasChanges)
+        // キャンセル・×・スワイプ（下書きを捨てる）: 何も変わらない
+        XCTAssertEqual(try store.restTimerSettings(), .default)
+        XCTAssertEqual(controller.settings, .default)
+        XCTAssertEqual(center.added.count, requests)
+
+        // 「設定」: 一括で保存し、休憩中の予約に反映する（通知は音なしで予約し直す）
+        XCTAssertTrue(store.commitRestTimerSettings(draft, to: controller))
+        await settle(controller)
+        XCTAssertEqual(try store.restTimerSettings(), draft.value)
+        XCTAssertEqual(controller.settings, draft.value)
+        XCTAssertGreaterThan(center.added.count, requests)
+        XCTAssertNil(center.added.last?.content.sound)
+        // 通知設定（S23）は変えない
+        XCTAssertTrue(store.restTimerNotificationEnabled())
+    }
+
+    /// 保存に失敗したら、予約も設定も変えない。
+    @MainActor
+    func testCommitFailureChangesNothing() async throws {
+        let center = FakeCenter(), probe = AlarmProbe(clock: start)
+        let controller = makeController(center: center, probe: probe)
+        controller.apply(settings: try store.restTimerSettings(), notificationsEnabled: true)
+        controller.start(seconds: 30, exerciseName: nil)
+        await settle(controller)
+        let requests = center.added.count
+        var failing = store!
+        failing.saveHandler = { throw CocoaError(.fileWriteUnknown) }
+        var draft = RestTimerSettingsDraft(.default)
+        draft.value.alarmSoundEnabled = false
+        XCTAssertFalse(failing.commitRestTimerSettings(draft, to: controller))
+        XCTAssertEqual(controller.settings, .default)
+        XCTAssertEqual(center.added.count, requests)
+        XCTAssertEqual(try store.restTimerSettings(), .default)
+    }
+
+    /// 開いたときの値と同じなら変更なし。
+    func testDraftHasChanges() {
+        var draft = RestTimerSettingsDraft(.default)
+        XCTAssertFalse(draft.hasChanges)
+        draft.value.volume = 0.3
+        XCTAssertTrue(draft.hasChanges)
+        draft.value.volume = RestTimerSettings.default.volume
+        XCTAssertFalse(draft.hasChanges)
+    }
 }
