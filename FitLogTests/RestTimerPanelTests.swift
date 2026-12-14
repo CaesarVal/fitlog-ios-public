@@ -67,10 +67,33 @@ final class RestTimerPanelTests: XCTestCase {
     }
 
     @MainActor
-    private func makeController(center: FakeCenter, probe: AlarmProbe) -> RestTimerController {
+    private final class LiveActivityProbe: RestCountdownLiveDisplaying {
+        var deadlines: [Date?] = []
+        func setEndDate(_ date: Date?) { deadlines.append(date) }
+    }
+
+    @MainActor
+    private func makeController(center: FakeCenter, probe: AlarmProbe,
+                                activity: LiveActivityProbe? = nil) -> RestTimerController {
         let start = self.start
         return RestTimerController(notifier: RestNotifier(center: center, now: { start }),
-                                   alarm: probe.make(), now: { start })
+                                   alarm: probe.make(), liveActivity: activity ?? LiveActivityProbe(),
+                                   now: { start })
+    }
+
+    @MainActor
+    func testLiveActivityFollowsRestTimerStartAdjustmentAndStop() {
+        let activity = LiveActivityProbe()
+        let controller = makeController(center: FakeCenter(), probe: AlarmProbe(clock: start), activity: activity)
+        controller.start(seconds: 60, exerciseName: nil)
+        controller.adjust(by: 10)
+        controller.skip()
+        controller.start(seconds: 10, exerciseName: nil)
+        controller.adjust(by: -10)
+        XCTAssertEqual(activity.deadlines, [
+            start.addingTimeInterval(60), start.addingTimeInterval(70), nil,
+            start.addingTimeInterval(10), nil,
+        ])
     }
 
     @MainActor

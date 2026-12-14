@@ -26,6 +26,8 @@
 	<string>ヘルスケアに記録された体重・体脂肪率・除脂肪体重を読み取り、カラダ記録のグラフに表示するために使用します。アプリ内で体重を入力することはありません。</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>ヘルスケアのデータを読み取るために使用します。このアプリはヘルスケアへデータを書き込みません。</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>

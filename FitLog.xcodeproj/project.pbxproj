@@ -8,6 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		59478F0A00C24245ABF35727 /* HealthKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A16CA600537C41B9839D92D8 /* HealthKit.framework */; };
+		7A1F00000000000000000108 /* FitLogRestActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 7A1F00000000000000000103; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		7A1F00000000000000000109 /* FitLogRestWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1F00000000000000000105; };
+		7A1F0000000000000000010A /* RestActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1F00000000000000000106; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -18,12 +21,35 @@
 			remoteGlobalIDString = 27D9B045062F456B8A289A65;
 			remoteInfo = FitLog;
 		};
+		7A1F00000000000000000101 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 210D92DCCF8843AF87FCA543;
+			proxyType = 1;
+			remoteGlobalIDString = 7A1F00000000000000000100;
+			remoteInfo = FitLogRestActivity;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7A1F0000000000000000010E /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (7A1F00000000000000000108 /* FitLogRestActivity.appex in Embed App Extensions */, );
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		43DB4E7781F1466592E766BC /* FitLog.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FitLog.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A16CA600537C41B9839D92D8 /* HealthKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = HealthKit.framework; path = System/Library/Frameworks/HealthKit.framework; sourceTree = SDKROOT; };
 		DCF1C99227AF4788BCDC4DD0 /* FitLogTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FitLogTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A1F00000000000000000103 /* FitLogRestActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FitLogRestActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A1F00000000000000000105 /* FitLogRestWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FitLogRestWidget.swift; sourceTree = "<group>"; };
+		7A1F00000000000000000106 /* RestActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RestActivityAttributes.swift; path = FitLog/Services/RestActivityAttributes.swift; sourceTree = SOURCE_ROOT; };
+		7A1F00000000000000000107 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -69,6 +95,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A1F0000000000000000010C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -77,6 +109,7 @@
 			children = (
 				7A1F00000000000000000001 /* FitLog */,
 				7A1F00000000000000000002 /* FitLogTests */,
+				7A1F00000000000000000104 /* FitLogRestActivity */,
 				7A1F00000000000000000004 /* Frameworks */,
 				C674D35B7D1247608DCA8C22 /* Products */,
 			);
@@ -95,8 +128,15 @@
 			children = (
 				43DB4E7781F1466592E766BC /* FitLog.app */,
 				DCF1C99227AF4788BCDC4DD0 /* FitLogTests.xctest */,
+				7A1F00000000000000000103 /* FitLogRestActivity.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		7A1F00000000000000000104 /* FitLogRestActivity */ = {
+			isa = PBXGroup;
+			children = (7A1F00000000000000000105 /* FitLogRestWidget.swift */, 7A1F00000000000000000106 /* RestActivityAttributes.swift */, 7A1F00000000000000000107 /* Info.plist */, );
+			path = FitLogRestActivity;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -109,10 +149,12 @@
 				8C7C7A95865D4C2EAE0BA635 /* Sources */,
 				CA297A9305A94B799694C75D /* Frameworks */,
 				EEB052502DB54D7282544118 /* Resources */,
+				7A1F0000000000000000010E /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				7A1F00000000000000000102 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				7A1F00000000000000000001 /* FitLog */,
@@ -141,6 +183,21 @@
 			productName = FitLogTests;
 			productReference = DCF1C99227AF4788BCDC4DD0 /* FitLogTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		7A1F00000000000000000100 /* FitLogRestActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A1F00000000000000000111;
+			buildPhases = (
+				7A1F0000000000000000010B /* Sources */,
+				7A1F0000000000000000010C /* Frameworks */,
+				7A1F0000000000000000010D /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = FitLogRestActivity;
+			productName = FitLogRestActivity;
+			productReference = 7A1F00000000000000000103;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -176,6 +233,7 @@
 			targets = (
 				27D9B045062F456B8A289A65 /* FitLog */,
 				BEE05939DD554629AE15C1F5 /* FitLogTests */,
+				7A1F00000000000000000100 /* FitLogRestActivity */,
 			);
 		};
 /* End PBXProject section */
@@ -186,6 +244,12 @@
 			buildActionMask = 2147483647;
 			files = (
 			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7A1F0000000000000000010D /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
@@ -205,6 +269,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A1F0000000000000000010B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (7A1F00000000000000000109 /* FitLogRestWidget.swift in Sources */, 7A1F0000000000000000010A /* RestActivityAttributes.swift in Sources */, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -212,6 +282,11 @@
 			isa = PBXTargetDependency;
 			target = 27D9B045062F456B8A289A65 /* FitLog */;
 			targetProxy = C88EB873D9804446B5E7091A /* PBXContainerItemProxy */;
+		};
+		7A1F00000000000000000102 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 7A1F00000000000000000100;
+			targetProxy = 7A1F00000000000000000101;
 		};
 /* End PBXTargetDependency section */
 
@@ -436,6 +511,44 @@
 			};
 			name = Release;
 		};
+		7A1F0000000000000000010F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FitLogRestActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fitlog.FitLog.RestActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		7A1F00000000000000000110 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = FitLogRestActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fitlog.FitLog.RestActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -463,6 +576,12 @@
 				C506986C81294683BA8D5362 /* Debug */,
 				DD7350A3BE954F0BB9DE3F5C /* Release */,
 			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A1F00000000000000000111 /* Build configuration list for PBXNativeTarget "FitLogRestActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (7A1F0000000000000000010F /* Debug */, 7A1F00000000000000000110 /* Release */, );
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};

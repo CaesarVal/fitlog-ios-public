@@ -30,7 +30,8 @@
 1. Windows に AltServer をインストールし、同じ Wi-Fi 内で起動しておく
 2. CI の Artifacts から `FitLog-unsigned.ipa` をダウンロードする
 3. AltStore（iPhone）で IPA を開き、無料の Apple ID でインストールする
-4. 証明書は 7 日で切れるが、AltStore が同一 Wi-Fi 内で自動更新する
+4. Live Activity（Dynamic Island / ロック画面の休憩タイマー）を使うには、AltStore で FIT LOG のアプリ拡張を残してインストールする。追加の App ID 枠が1つ必要で、端末で FIT LOG のライブアクティビティも許可しておく
+5. 証明書は 7 日で切れるが、AltStore が同一 Wi-Fi 内で自動更新する
 
 ## プロジェクト構成
 

@@ -223,6 +223,7 @@ final class RestTimerController {
 
     @ObservationIgnored private let notifier: RestNotifier
     @ObservationIgnored private let alarm: RestAlarm
+    @ObservationIgnored private let liveActivity: any RestCountdownLiveDisplaying
     @ObservationIgnored private let now: () -> Date
     /// 直近の通知の予約（テストで終わりを待つため）。
     @ObservationIgnored private(set) var lastSchedule: Task<Bool, Never>?
@@ -235,9 +236,11 @@ final class RestTimerController {
     static let maxManualSeconds = 5999
 
     /// notifier・alarm を省くと、アプリで共有の1つを使う（画面を開き直しても前の予約を取り消せる）。
-    init(notifier: RestNotifier? = nil, alarm: RestAlarm? = nil, now: @escaping () -> Date = Date.init) {
+    init(notifier: RestNotifier? = nil, alarm: RestAlarm? = nil,
+         liveActivity: (any RestCountdownLiveDisplaying)? = nil, now: @escaping () -> Date = Date.init) {
         self.notifier = notifier ?? .shared
         self.alarm = alarm ?? .shared
+        self.liveActivity = liveActivity ?? RestCountdownLiveActivity.shared
         self.now = now
     }
 
@@ -301,11 +304,13 @@ final class RestTimerController {
         scheduleGeneration += 1
         alarm.cancel()
         notifier.cancel()
+        liveActivity.setEndDate(nil)
     }
 
     /// 今の終了時刻で、通知とアラーム音を予約し直す（前の予約は取り消される）。
     private func reschedule() {
         let end = timer.endDate
+        liveActivity.setEndDate(end)
         alarm.schedule(until: end, soundEnabled: settings.alarmSoundEnabled, volume: settings.volume)
         let name = exerciseName, enabled = notificationsEnabled, sound = settings.alarmSoundEnabled
         let notifier = notifier

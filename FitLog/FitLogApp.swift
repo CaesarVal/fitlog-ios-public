@@ -4,6 +4,7 @@ import UserNotifications
 
 @main
 struct FitLogApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     let container: ModelContainer
 
     init() {
@@ -38,6 +39,11 @@ struct FitLogApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase == .active {
+                        RestCountdownLiveActivity.shared.clearExpiredOnForeground()
+                    }
+                }
         }
         .modelContainer(container)
     }
