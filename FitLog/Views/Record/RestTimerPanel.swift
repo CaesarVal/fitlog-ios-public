@@ -64,7 +64,7 @@ struct RestTimerPanel: View {
     }
 
     private func content(now: Date) -> some View {
-        let state = RestPanelState(remaining: controller.timer.remaining(now: now), manualSeconds: controller.manualSeconds)
+        let state = RestPanelState(remaining: controller.timer.displayRemaining(drawnAt: now), manualSeconds: controller.manualSeconds)
         return VStack(spacing: 24) {
             VStack(spacing: 6) {
                 Text(state.statusText)

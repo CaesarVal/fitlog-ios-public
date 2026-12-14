@@ -199,9 +199,10 @@ private struct WorkoutTimerBar: View {
                         Label("休憩タイマー", systemImage: "timer")
                             .font(.caption)
                             .foregroundStyle(Theme.subtext)
-                        Text(restTimer.remaining(now: context.date).map(TimeFormat.minutesSeconds) ?? "--:--")
+                        let remaining = restTimer.displayRemaining(drawnAt: context.date)
+                        Text(remaining.map(TimeFormat.minutesSeconds) ?? "--:--")
                             .font(.title3.monospacedDigit().bold())
-                            .foregroundStyle(restTimer.remaining(now: context.date) == 0 ? Theme.accentText : Theme.text)
+                            .foregroundStyle(remaining == 0 ? Theme.accentText : Theme.text)
                     }
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
