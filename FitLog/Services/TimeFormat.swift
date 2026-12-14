@@ -50,11 +50,15 @@ enum TimeFormat {
 final class RestTimer {
     private(set) var endDate: Date?
     private(set) var durationSec: Int = 0
+    /// 最後に始めた・調整した時刻。表示に使う「今」はこれより前にしない
+    /// （画面の描き直しが少し前の時刻で行われても、残りを多く見せない）。
+    private(set) var changedAt: Date?
 
     /// 休憩を始める（同じタイマーが動いていれば始め直す）。
     func start(seconds: Int, now: Date = Date()) {
         durationSec = max(0, seconds)
         endDate = now.addingTimeInterval(TimeInterval(durationSec))
+        changedAt = now
     }
 
     /// 今回の休憩だけ残り時間を増減する（種目の休憩時間の設定は変えない）。残りは 0 未満にしない。
@@ -64,6 +68,7 @@ final class RestTimer {
         guard let endDate, endDate > now else { return remaining(now: now) }
         let newEnd = max(now, endDate.addingTimeInterval(TimeInterval(seconds)))
         self.endDate = newEnd
+        changedAt = now
         return remaining(now: now)
     }
 
@@ -74,6 +79,18 @@ final class RestTimer {
 
     func stop() {
         endDate = nil
+        changedAt = nil
+    }
+
+    /// 画面に出す残り秒数（下部バー・拡大表示）。
+    /// 描き直しの時刻（TimelineView の context.date）は、開始や調整より少し前のことがある。
+    /// そのまま使うと 120 秒の休憩が 120.6 秒残りと計算され、切り上げで 02:01 と出てしまう。
+    /// そこで、描き直しの時刻・実際の今の時刻・最後に始めた／調整した時刻のうち最も新しいものを「今」とする。
+    /// 終了時刻そのもの（通知・アラーム音の時刻）は変えない。満了までは 0 にならない（切り上げ）。
+    func displayRemaining(drawnAt: Date, now: Date = Date()) -> Int? {
+        var reference = max(drawnAt, now)
+        if let changedAt { reference = max(reference, changedAt) }
+        return remaining(now: reference)
     }
 
     /// 残り秒数。動いていなければ nil、時間が来たら 0。

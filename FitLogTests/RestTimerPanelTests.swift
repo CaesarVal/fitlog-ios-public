@@ -434,4 +434,88 @@ final class RestTimerPanelTests: XCTestCase {
         draft.value.volume = RestTimerSettings.default.volume
         XCTAssertFalse(draft.hasChanges)
     }
+
+    // MARK: - 表示の残り時間（開始時は設定の秒数ちょうど）
+
+    /// 2分の休憩は 02:00 で始まり、1秒後に 01:59。描き直しの時刻が開始より古くても 02:01 にしない。
+    func testDisplayStartsAtFullDurationEvenWithStaleDrawTime() {
+        let timer = RestTimer()
+        timer.start(seconds: 120, now: start)
+        let stale = start.addingTimeInterval(-0.6)
+        // 以前の計算（古い描き直し時刻をそのまま使う）では 121 秒 = 02:01 になっていた
+        XCTAssertEqual(timer.remaining(now: stale), 121)
+        XCTAssertEqual(timer.displayRemaining(drawnAt: stale, now: stale), 120)
+        XCTAssertEqual(TimeFormat.minutesSeconds(timer.displayRemaining(drawnAt: stale, now: stale) ?? -1), "02:00")
+        XCTAssertEqual(timer.displayRemaining(drawnAt: start, now: start), 120)
+        XCTAssertEqual(timer.displayRemaining(drawnAt: start.addingTimeInterval(0.5), now: start.addingTimeInterval(0.5)), 120)
+        XCTAssertEqual(TimeFormat.minutesSeconds(timer.displayRemaining(drawnAt: start.addingTimeInterval(1), now: start.addingTimeInterval(1)) ?? -1), "01:59")
+        // 描き直し時刻が古くても、実際の今の時刻が進んでいればそちらで数える
+        XCTAssertEqual(timer.displayRemaining(drawnAt: stale, now: start.addingTimeInterval(1)), 119)
+        // 終了時刻そのものは開始＋120秒のまま（通知・音の時刻は変えない）
+        XCTAssertEqual(timer.endDate, start.addingTimeInterval(120))
+    }
+
+    /// 0 秒の境目: 満了の直前までは 1、満了で 0。止めたら nil。
+    func testDisplayZeroBoundary() {
+        let timer = RestTimer()
+        timer.start(seconds: 120, now: start)
+        let almost = start.addingTimeInterval(119.999)
+        XCTAssertEqual(timer.displayRemaining(drawnAt: almost, now: almost), 1)
+        let end = start.addingTimeInterval(120)
+        XCTAssertEqual(timer.displayRemaining(drawnAt: end, now: end), 0)
+        let after = start.addingTimeInterval(125)
+        XCTAssertEqual(timer.displayRemaining(drawnAt: after, now: after), 0)
+        timer.stop()
+        XCTAssertNil(timer.displayRemaining(drawnAt: after, now: after))
+    }
+
+    /// ±10秒の直後に古い描き直し時刻で多く見せない。＋10秒は設定の秒数を超えて延ばせる。
+    func testDisplayAfterAdjust() {
+        let timer = RestTimer()
+        timer.start(seconds: 120, now: start)
+        let tap = start.addingTimeInterval(50)
+        timer.adjust(by: 10, now: tap)
+        XCTAssertEqual(timer.endDate, start.addingTimeInterval(130))
+        let stale = tap.addingTimeInterval(-0.8)
+        XCTAssertEqual(timer.displayRemaining(drawnAt: stale, now: stale), 80)
+        timer.adjust(by: -10, now: tap)
+        XCTAssertEqual(timer.displayRemaining(drawnAt: stale, now: stale), 70)
+
+        // 開始直後に＋10秒すると、設定（120秒）を超えて 130 秒になる
+        let extended = RestTimer()
+        extended.start(seconds: 120, now: start)
+        extended.adjust(by: 10, now: start)
+        XCTAssertEqual(extended.displayRemaining(drawnAt: start.addingTimeInterval(-0.5), now: start), 130)
+        XCTAssertEqual(TimeFormat.minutesSeconds(130), "02:10")
+    }
+
+    /// セット完了・手動開始・次のセットでの始め直し: どれも始めた秒数ちょうどから表示し、通知はその秒数後。
+    @MainActor
+    func testDisplayOnSetCompletionManualStartAndNextSet() async {
+        let center = FakeCenter(), probe = AlarmProbe(clock: start)
+        let controller = makeController(center: center, probe: probe)
+        controller.apply(settings: .default, notificationsEnabled: true)
+        let stale = start.addingTimeInterval(-0.6)
+
+        // セット完了（120秒）
+        controller.start(seconds: 120, exerciseName: "A")
+        await settle(controller)
+        XCTAssertEqual(controller.timer.displayRemaining(drawnAt: stale, now: stale), 120)
+        XCTAssertEqual(interval(center.added.last), 120)
+
+        // 次のセットで始め直し（90秒）
+        controller.start(seconds: 90, exerciseName: "A")
+        await settle(controller)
+        XCTAssertEqual(controller.timer.displayRemaining(drawnAt: stale, now: stale), 90)
+        XCTAssertEqual(interval(center.added.last), 90)
+
+        // 手動開始（最後の秒数 90 秒）
+        controller.skip()
+        controller.startManual()
+        await settle(controller)
+        XCTAssertEqual(controller.timer.displayRemaining(drawnAt: stale, now: stale), 90)
+        XCTAssertEqual(RestPanelState(remaining: controller.timer.displayRemaining(drawnAt: stale, now: stale),
+                                      manualSeconds: controller.manualSeconds).displaySeconds, 90)
+        XCTAssertEqual(interval(center.added.last), 90)
+    }
 }
