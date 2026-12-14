@@ -205,7 +205,25 @@ enum BeepSound {
     }
 }
 
+/// 休憩を自動で始めてよいか（SPEC.md §8。2026-12-15 レビュー対応）。
+/// 実施中のトレーニングでセットを完了したときだけ。開始前・終了済みの記録の修正では、
+/// 完了チェックを付けても付け直しても、今の休憩を開始・上書き・停止しない。
+enum RestStartRule {
+    static func startsRest(sessionStatus: SessionStatus, setCompleted: Bool) -> Bool {
+        sessionStatus == .inProgress && setCompleted
+    }
+}
+
+/// 休憩中の残り時間をホイールで設定した結果。
+enum RestEditResult: Equatable {
+    case applied
+    /// ホイールを開いている間に休憩が終わった（または別の休憩に替わった）。終わった休憩は再開しない。
+    case ended
+}
+
 /// 実施中の休憩タイマーの操作をまとめる（SPEC.md §8）。
+/// アプリで1つ（`shared`）だけを使い、休憩がどのトレーニングのものか（sessionId）と終了時刻をここで一元管理する。
+/// 記録画面を離れて戻っても同じ休憩を表示・操作でき、アプリ内の表示・Dynamic Island・終了通知は同じ終了時刻を見る。
 /// 下部バーと拡大表示は同じタイマー（同じ終了時刻）を見る。終了時刻が変わるたびに、通知とアラーム音を予約し直す。
 /// - 調整（±10秒）は今回の休憩だけ。種目の休憩時間の設定は変えない。残りは 0 未満にしない
 /// - スキップは休憩だけを終える（通知・アラームを取り消す）。総時間とトレーニングは続く
@@ -213,7 +231,12 @@ enum BeepSound {
 @MainActor
 @Observable
 final class RestTimerController {
+    /// アプリで共有の1つ（記録画面を開き直しても同じ休憩を見る）。
+    static let shared = RestTimerController()
+
     let timer = RestTimer()
+    /// 休憩が属する実施中のトレーニング。休憩を始めたときに決まり、stop で消える。
+    private(set) var sessionId: UUID?
     /// 通知の文面に使う種目名。
     private(set) var exerciseName: String?
     /// 休憩していないときに手動で始める秒数（最後に始めた休憩時間。初期 60秒）。
@@ -244,21 +267,29 @@ final class RestTimerController {
         self.now = now
     }
 
-    /// 設定を反映する。休憩中なら、通知の音のあり／なしとアラーム音を予約し直す。
+    /// 設定を反映する。値が変わったときだけ、休憩中の通知の音のあり／なしとアラーム音を予約し直す
+    /// （記録画面の再表示で読み直すだけなら、予約し直さない＝通知を二重にしない・タイマーを変えない）。
     func apply(settings: RestTimerSettings, notificationsEnabled: Bool) {
+        guard settings != self.settings || notificationsEnabled != self.notificationsEnabled else { return }
         self.settings = settings
         self.notificationsEnabled = notificationsEnabled
         if timer.isRunning(now: now()) { reschedule() }
     }
 
+    /// このトレーニングの画面で表示・操作する休憩か（休憩を始めていないときも、その画面から手動で始められる）。
+    func belongs(to sessionId: UUID) -> Bool {
+        self.sessionId == nil || self.sessionId == sessionId
+    }
+
     /// 休憩を始める（セットの完了・手動開始）。休憩中なら始め直す。
     /// 拡大表示を自動で開くべきなら true（設定の「自動で拡大」がオンで、休憩が始まったとき）。
     @discardableResult
-    func start(seconds: Int, exerciseName: String?) -> Bool {
+    func start(seconds: Int, exerciseName: String?, sessionId: UUID? = nil) -> Bool {
         guard seconds > 0 else {
             stop()
             return false
         }
+        if let sessionId { self.sessionId = sessionId }
         self.exerciseName = exerciseName
         manualSeconds = min(seconds, Self.maxManualSeconds)
         timer.start(seconds: seconds, now: now())
@@ -267,8 +298,8 @@ final class RestTimerController {
     }
 
     /// 休憩していないときに、手動の秒数で始める。
-    func startManual() {
-        start(seconds: manualSeconds, exerciseName: exerciseName)
+    func startManual(sessionId: UUID? = nil) {
+        start(seconds: manualSeconds, exerciseName: exerciseName, sessionId: sessionId)
     }
 
     /// 手動で始める秒数を増減する（0〜99分59秒）。
@@ -281,10 +312,25 @@ final class RestTimerController {
         manualSeconds = min(Self.maxManualSeconds, max(0, seconds))
     }
 
-    /// 今回の残り時間を設定。編集中に終了・交代した休憩は開始し直さない。
-    func setRemainingSeconds(_ seconds: Int, forDeadline deadline: Date) {
+    /// ホイールを開いたときの値。休憩中なら画面と同じ残り秒数（02:00 の休憩なら 120）と、その休憩の終了時刻。
+    /// 休憩していなければ手動で始める秒数（終了時刻は nil）。
+    func wheelStart(drawnAt: Date) -> (seconds: Int, deadline: Date?) {
+        if let remaining = timer.displayRemaining(drawnAt: drawnAt, now: now()), remaining > 0 {
+            return (remaining, timer.endDate)
+        }
+        return (manualSeconds, nil)
+    }
+
+    /// その終了時刻の休憩が、まだ続いているか。
+    func isRunning(deadline: Date) -> Bool {
+        timer.endDate == deadline && deadline > now()
+    }
+
+    /// 今回の残り時間を設定。編集中に終了・交代した休憩は開始し直さず、.ended を返す。
+    @discardableResult
+    func setRemainingSeconds(_ seconds: Int, forDeadline deadline: Date) -> RestEditResult {
         let current = now()
-        guard timer.endDate == deadline, deadline > current else { return }
+        guard timer.endDate == deadline, deadline > current else { return .ended }
         let value = min(TimeFormat.maxSeconds, max(0, seconds))
         timer.start(seconds: value, now: current)
         if value > 0 {
@@ -292,6 +338,7 @@ final class RestTimerController {
         } else {
             cancelReminders()
         }
+        return .applied
     }
 
     /// 今回の休憩だけ残り時間を増減する。0 になったら休憩を終える（予約を取り消す）。
@@ -315,7 +362,14 @@ final class RestTimerController {
     /// トレーニングの終了・記録の削除のとき。
     func stop() {
         timer.stop()
+        sessionId = nil
         cancelReminders()
+    }
+
+    /// そのトレーニングの休憩のときだけ止める（ほかの記録を終了・削除しても、実施中の休憩は止めない）。
+    func stop(ifSessionId id: UUID) {
+        guard sessionId == id else { return }
+        stop()
     }
 
     private func cancelReminders() {

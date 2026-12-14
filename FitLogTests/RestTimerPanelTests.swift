@@ -579,4 +579,145 @@ final class RestTimerPanelTests: XCTestCase {
                                       manualSeconds: controller.manualSeconds).displaySeconds, 90)
         XCTAssertEqual(interval(center.added.last), 90)
     }
+
+    // MARK: - 2026-12-15 レビュー対応（PR #34 をもとにした4点）
+
+    /// テストで進められる時計。
+    private final class Clock {
+        var now: Date
+        init(_ now: Date) { self.now = now }
+    }
+
+    @MainActor
+    private func makeController(center: FakeCenter, clock: Clock, activity: LiveActivityProbe) -> RestTimerController {
+        RestTimerController(notifier: RestNotifier(center: center, now: { clock.now }),
+                            alarm: AlarmProbe(clock: clock.now).make(), liveActivity: activity,
+                            now: { clock.now })
+    }
+
+    /// 1. 自動で休憩を始めるのは、実施中のトレーニングでセットを完了したときだけ。
+    func testRestStartsOnlyWhenCompletingInProgressWorkout() {
+        XCTAssertTrue(RestStartRule.startsRest(sessionStatus: .inProgress, setCompleted: true))
+        XCTAssertFalse(RestStartRule.startsRest(sessionStatus: .inProgress, setCompleted: false))
+        XCTAssertFalse(RestStartRule.startsRest(sessionStatus: .completed, setCompleted: true))
+        XCTAssertFalse(RestStartRule.startsRest(sessionStatus: .planned, setCompleted: true))
+    }
+
+    /// 1. ほかの記録（終了済み・開始前）を終了・削除しても、実施中のトレーニングの休憩は止めない。
+    @MainActor
+    func testOtherRecordDoesNotStopCurrentRest() async {
+        let center = FakeCenter(), activity = LiveActivityProbe()
+        let controller = makeController(center: center, probe: AlarmProbe(clock: start), activity: activity)
+        let active = UUID(), past = UUID()
+        controller.start(seconds: 90, exerciseName: nil, sessionId: active)
+        await settle(controller)
+        controller.stop(ifSessionId: past)
+        XCTAssertEqual(controller.timer.endDate, start.addingTimeInterval(90))
+        XCTAssertEqual(controller.sessionId, active)
+        XCTAssertEqual(center.pendingIds.count, 1)
+        XCTAssertEqual(activity.deadlines, [start.addingTimeInterval(90)])
+
+        controller.stop(ifSessionId: active)
+        XCTAssertNil(controller.timer.endDate)
+        XCTAssertNil(controller.sessionId)
+        XCTAssertTrue(center.pendingIds.isEmpty)
+        XCTAssertEqual(activity.deadlines.last, .some(nil))
+    }
+
+    /// 2. 記録画面を離れて戻っても同じ休憩。再表示で設定を読み直すだけなら、タイマーも通知も変えない（二重に予約しない）。
+    @MainActor
+    func testReopeningScreenKeepsSameRestWithoutRescheduling() async {
+        let center = FakeCenter(), activity = LiveActivityProbe()
+        let controller = makeController(center: center, probe: AlarmProbe(clock: start), activity: activity)
+        let session = UUID()
+        controller.apply(settings: .default, notificationsEnabled: true)
+        controller.start(seconds: 120, exerciseName: "カール", sessionId: session)
+        await settle(controller)
+        let deadline = controller.timer.endDate
+
+        // 画面を開き直す（onAppear で設定を読み直す）
+        controller.apply(settings: .default, notificationsEnabled: true)
+        controller.apply(settings: .default, notificationsEnabled: true)
+        await settle(controller)
+        XCTAssertEqual(controller.timer.endDate, deadline)
+        XCTAssertEqual(center.added.count, 1)
+        XCTAssertEqual(center.pendingIds.count, 1)
+        XCTAssertEqual(activity.deadlines, [deadline])
+        XCTAssertTrue(controller.belongs(to: session))
+        XCTAssertFalse(controller.belongs(to: UUID()))
+
+        // 設定が本当に変わったときだけ、同じ終了時刻で予約し直す（予約は1件のまま）
+        var quiet = RestTimerSettings.default
+        quiet.alarmSoundEnabled = false
+        controller.apply(settings: quiet, notificationsEnabled: true)
+        await settle(controller)
+        XCTAssertEqual(controller.timer.endDate, deadline)
+        XCTAssertEqual(center.pendingIds.count, 1)
+        XCTAssertEqual(interval(center.added.last), 120)
+        XCTAssertEqual(activity.deadlines, [deadline, deadline])
+    }
+
+    /// 2. 休憩を始めていないときは、どの記録画面からも手動で始められ、始めた画面のトレーニングのものになる。
+    @MainActor
+    func testManualStartBelongsToItsWorkout() {
+        let controller = makeController(center: FakeCenter(), probe: AlarmProbe(clock: start))
+        let session = UUID()
+        XCTAssertTrue(controller.belongs(to: session))
+        controller.startManual(sessionId: session)
+        XCTAssertEqual(controller.sessionId, session)
+        XCTAssertFalse(controller.belongs(to: UUID()))
+    }
+
+    /// 3. ホイールを開いている間に休憩が終わったら、「設定」でも再開しない（.ended）。終了時刻も予約も変えない。
+    @MainActor
+    func testWheelAfterRestEndedDoesNotRestart() async {
+        let center = FakeCenter(), activity = LiveActivityProbe(), clock = Clock(start)
+        let controller = makeController(center: center, clock: clock, activity: activity)
+        controller.start(seconds: 60, exerciseName: nil)
+        await settle(controller)
+        let opened = controller.wheelStart(drawnAt: clock.now)
+        XCTAssertEqual(opened.seconds, 60)
+        let deadline = try! XCTUnwrap(opened.deadline)
+
+        clock.now = start.addingTimeInterval(61)   // ホイールを開いたまま休憩が終わる
+        XCTAssertFalse(controller.isRunning(deadline: deadline))
+        XCTAssertEqual(controller.setRemainingSeconds(30, forDeadline: deadline), .ended)
+        await settle(controller)
+        XCTAssertEqual(controller.timer.endDate, deadline)
+        XCTAssertEqual(controller.timer.remaining(now: clock.now), 0)
+        XCTAssertEqual(center.added.count, 1)
+        XCTAssertEqual(activity.deadlines, [deadline])
+        XCTAssertEqual(DurationApplyResult.restEnded,
+                       .failed(title: "休憩が終了しました",
+                               message: "選んだ時間はそのままです。終了した休憩は再開しません。×で閉じて、必要なら拡大表示の「開始」から始めてください。"))
+
+        // 別の休憩に替わっていた場合も、前の休憩の編集は反映しない
+        controller.start(seconds: 45, exerciseName: nil)
+        XCTAssertEqual(controller.setRemainingSeconds(10, forDeadline: deadline), .ended)
+        XCTAssertEqual(controller.timer.endDate, clock.now.addingTimeInterval(45))
+        // 続いている休憩なら反映する
+        let current = try! XCTUnwrap(controller.timer.endDate)
+        XCTAssertEqual(controller.setRemainingSeconds(10, forDeadline: current), .applied)
+        XCTAssertEqual(controller.timer.remaining(now: clock.now), 10)
+    }
+
+    /// 4. 2分の休憩は、下部バー・拡大表示・ホイールの開始値のどれも 02:00（120秒）から。終了時刻は開始＋120秒のまま。
+    @MainActor
+    func testTwoMinuteRestStartsAt0200Everywhere() async {
+        let center = FakeCenter(), clock = Clock(start)
+        let controller = makeController(center: center, clock: clock, activity: LiveActivityProbe())
+        controller.start(seconds: 120, exerciseName: nil)
+        let stale = start.addingTimeInterval(-0.6)   // 描き直しの時刻が開始より少し前
+        let bar = controller.timer.displayRemaining(drawnAt: stale, now: clock.now)
+        let panel = RestPanelState(remaining: controller.timer.displayRemaining(drawnAt: stale, now: clock.now),
+                                   manualSeconds: controller.manualSeconds)
+        XCTAssertEqual(bar.map(TimeFormat.minutesSeconds), "02:00")
+        XCTAssertEqual(TimeFormat.minutesSeconds(panel.displaySeconds), "02:00")
+        XCTAssertEqual(controller.wheelStart(drawnAt: stale).seconds, 120)
+        clock.now = start.addingTimeInterval(1)
+        XCTAssertEqual(controller.timer.displayRemaining(drawnAt: clock.now, now: clock.now).map(TimeFormat.minutesSeconds), "01:59")
+        XCTAssertEqual(controller.timer.endDate, start.addingTimeInterval(120))
+        await settle(controller)
+        XCTAssertEqual(interval(center.added.last), 120)
+    }
 }

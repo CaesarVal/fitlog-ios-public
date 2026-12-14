@@ -1,14 +1,27 @@
 import SwiftUI
 
+/// 「設定」を押した結果。失敗したときはシートを閉じず、選んだ値を残して理由を表示する。
+enum DurationApplyResult: Equatable {
+    case applied
+    case failed(title: String, message: String)
+
+    static let saveFailed = DurationApplyResult.failed(title: "保存できませんでした",
+                                                       message: "選んだ時間はそのままです。もう一度お試しください。")
+    /// ホイールを開いている間に休憩が終わった（終わった休憩は再開しない）。
+    static let restEnded = DurationApplyResult.failed(
+        title: "休憩が終了しました",
+        message: "選んだ時間はそのままです。終了した休憩は再開しません。×で閉じて、必要なら拡大表示の「開始」から始めてください。")
+}
+
 /// 時・分・秒はシートだけの下書き。「設定」が成功したとき以外は元の値を変えない。
 struct DurationWheelSheet: View {
     let title: String
-    let onApply: (Int) -> Bool
+    let onApply: (Int) -> DurationApplyResult
     @Environment(\.dismiss) private var dismiss
     @State private var draft: DurationWheelDraft
-    @State private var saveFailed = false
+    @State private var failure: (title: String, message: String)?
 
-    init(title: String, initialSeconds: Int, maximumSeconds: Int, onApply: @escaping (Int) -> Bool) {
+    init(title: String, initialSeconds: Int, maximumSeconds: Int, onApply: @escaping (Int) -> DurationApplyResult) {
         self.title = title
         self.onApply = onApply
         _draft = State(initialValue: DurationWheelDraft(seconds: initialSeconds, maximumSeconds: maximumSeconds))
@@ -45,7 +58,12 @@ struct DurationWheelSheet: View {
             .frame(height: 180)
 
             Button {
-                if onApply(draft.seconds) { dismiss() } else { saveFailed = true }
+                switch onApply(draft.seconds) {
+                case .applied:
+                    dismiss()
+                case let .failed(title, message):
+                    failure = (title, message)
+                }
             } label: {
                 Text("設定")
                     .font(.headline)
@@ -62,10 +80,10 @@ struct DurationWheelSheet: View {
         .background(Theme.card)
         .presentationDetents([.height(350), .large])
         .presentationDragIndicator(.visible)
-        .alert("保存できませんでした", isPresented: $saveFailed) {
+        .alert(failure?.title ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("選んだ時間はそのままです。もう一度お試しください。")
+            Text(failure?.message ?? "")
         }
     }
 

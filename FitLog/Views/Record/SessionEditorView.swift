@@ -10,8 +10,9 @@ struct SessionEditorView: View {
     @Environment(AppNavigator.self) private var navigator
     @Query private var sessions: [WorkoutSession]
     @Query(sort: \WorkoutExercise.order) private var allItems: [WorkoutExercise]
-    /// 休憩タイマー（下部バーと拡大表示が同じものを見る）。通知とアラーム音の予約もここでまとめる。
-    @State private var rest = RestTimerController()
+    /// 休憩タイマー（アプリで1つ。下部バー・拡大表示・Dynamic Island・通知が同じ終了時刻を見る）。
+    /// 画面を離れて戻っても同じ休憩のまま（再表示ではリセットしない）。
+    private var rest: RestTimerController { RestTimerController.shared }
     @State private var showRestPanel = false
     @State private var confirmDeleteAll = false
     @State private var saveError: String?
@@ -50,7 +51,7 @@ struct SessionEditorView: View {
                                     saveError = "種目を削除できませんでした。もう一度お試しください。"
                                 }
                             },
-                            onCompleteSet: { startRest(for: item) },
+                            onCompleteSet: { startRest(for: item, in: session) },
                             onSaveFailed: { saveError = $0 }
                         )
                     }
@@ -80,7 +81,7 @@ struct SessionEditorView: View {
                     saveError = "記録を削除できませんでした。もう一度お試しください。"
                     return
                 }
-                rest.stop()
+                rest.stop(ifSessionId: session.id)
                 showRestPanel = false
                 navigator.pop()
             }
@@ -103,7 +104,7 @@ struct SessionEditorView: View {
         }
         .onAppear(perform: loadRestSettings)
         .sheet(isPresented: $showRestPanel) {
-            RestTimerPanel(controller: rest)
+            RestTimerPanel(controller: rest, sessionId: session.id)
                 .presentationDetents([.medium, .large])
         }
     }
@@ -115,11 +116,13 @@ struct SessionEditorView: View {
     }
 
     /// セットを完了したら休憩を始め、終わる時刻に通知とアラーム音を予約する（SPEC.md §8、S23）。
+    /// 実施中のトレーニングのときだけ。開始前・終了済みの記録の修正では、今の休憩を開始・上書き・停止しない。
     /// 設定の「セット完了時に自動で拡大」がオンなら、拡大表示を開く。
-    private func startRest(for item: WorkoutExercise) {
+    private func startRest(for item: WorkoutExercise, in session: WorkoutSession) {
+        guard RestStartRule.startsRest(sessionStatus: session.status, setCompleted: true) else { return }
         loadRestSettings()
         let name = try? store.fetchExercise(id: item.exerciseId)?.name
-        if rest.start(seconds: item.restSec, exerciseName: name) {
+        if rest.start(seconds: item.restSec, exerciseName: name, sessionId: session.id) {
             showRestPanel = true
         }
     }
@@ -152,13 +155,13 @@ struct SessionEditorView: View {
             .background(Theme.card)
         case .inProgress:
             VStack(spacing: 0) {
-                WorkoutTimerBar(session: session, restTimer: rest.timer,
+                WorkoutTimerBar(session: session, restTimer: rest.belongs(to: session.id) ? rest.timer : nil,
                                 onTapRest: { showRestPanel = true }) {
                     guard store.finishAndSave(session) else {
                         saveError = "入力はそのままです。もう一度「終了」を押してください。"
                         return
                     }
-                    rest.stop()
+                    rest.stop(ifSessionId: session.id)
                     showRestPanel = false
                     navigator.showDetail(sessionId: session.id)
                 }
@@ -186,7 +189,8 @@ private struct SessionMemoField: View {
 /// 実施中の下部バー: 休憩タイマー｜総時間（経過）｜終了。
 private struct WorkoutTimerBar: View {
     let session: WorkoutSession
-    let restTimer: RestTimer
+    /// このトレーニングの休憩（ほかのトレーニングの休憩なら nil で「--:--」）。
+    let restTimer: RestTimer?
     /// 休憩タイマーをタップしたら拡大表示を開く。
     let onTapRest: () -> Void
     let onFinish: () -> Void
@@ -199,7 +203,7 @@ private struct WorkoutTimerBar: View {
                         Label("休憩タイマー", systemImage: "timer")
                             .font(.caption)
                             .foregroundStyle(Theme.subtext)
-                        let remaining = restTimer.displayRemaining(drawnAt: context.date)
+                        let remaining = restTimer?.displayRemaining(drawnAt: context.date)
                         Text(remaining.map(TimeFormat.minutesSeconds) ?? "--:--")
                             .font(.title3.monospacedDigit().bold())
                             .foregroundStyle(remaining == 0 ? Theme.accentText : Theme.text)
@@ -463,7 +467,7 @@ private struct SetRow: View {
             DurationWheelSheet(title: "時間", initialSeconds: set.durationSec,
                                maximumSeconds: TimeFormat.maxSeconds) { seconds in
                 set.durationSec = seconds
-                return true
+                return .applied
             }
         }
     }

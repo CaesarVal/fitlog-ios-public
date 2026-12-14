@@ -65,7 +65,7 @@ struct ExerciseMenuSheet: View {
         .sheet(isPresented: $showRestWheel) {
             DurationWheelSheet(title: "種目の休憩時間", initialSeconds: item.restSec,
                                maximumSeconds: max(RestTimerController.maxManualSeconds, item.restSec)) { seconds in
-                WorkoutStore(context: modelContext).setRestAndSave(item, seconds: seconds)
+                WorkoutStore(context: modelContext).setRestAndSave(item, seconds: seconds) ? .applied : .saveFailed
             }
         }
     }

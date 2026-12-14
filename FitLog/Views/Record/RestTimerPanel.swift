@@ -9,6 +9,8 @@ import SwiftData
 /// - 中サイズのシートや文字を大きくしたときも操作が切れないよう、中身はスクロールできる
 struct RestTimerPanel: View {
     let controller: RestTimerController
+    /// この拡大表示を開いた実施中のトレーニング（手動で始めた休憩もこのトレーニングのものにする）。
+    let sessionId: UUID
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
     @State private var durationEdit: RestDurationEdit?
@@ -50,14 +52,14 @@ struct RestTimerPanel: View {
                 DurationWheelSheet(title: edit.runningDeadline == nil ? "休憩時間" : "残り時間",
                                    initialSeconds: edit.initialSeconds,
                                    maximumSeconds: max(RestTimerController.maxManualSeconds, edit.initialSeconds)) { seconds in
-                    if seconds != edit.initialSeconds {
-                        if let deadline = edit.runningDeadline {
-                            controller.setRemainingSeconds(seconds, forDeadline: deadline)
-                        } else {
-                            controller.setManualSeconds(seconds)
-                        }
+                    guard let deadline = edit.runningDeadline else {
+                        controller.setManualSeconds(seconds)
+                        return .applied
                     }
-                    return true
+                    // 開いている間に休憩が終わっていたら、黙って閉じず・再開もしない（選んだ値は残す）
+                    guard controller.isRunning(deadline: deadline) else { return .restEnded }
+                    guard seconds != edit.initialSeconds else { return .applied }
+                    return controller.setRemainingSeconds(seconds, forDeadline: deadline) == .applied ? .applied : .restEnded
                 }
             }
         }
@@ -112,7 +114,7 @@ struct RestTimerPanel: View {
                 }
             } else {
                 Button {
-                    controller.startManual()
+                    controller.startManual(sessionId: sessionId)
                 } label: {
                     Text("開始")
                         .font(.headline)
@@ -127,13 +129,10 @@ struct RestTimerPanel: View {
         .padding(24)
     }
 
+    /// 画面に出ている値（02:00 なら 120 秒）から始める。
     private func openDurationWheel() {
-        let now = Date()
-        if let remaining = controller.timer.remaining(now: now), remaining > 0 {
-            durationEdit = RestDurationEdit(initialSeconds: remaining, runningDeadline: controller.timer.endDate)
-        } else {
-            durationEdit = RestDurationEdit(initialSeconds: controller.manualSeconds, runningDeadline: nil)
-        }
+        let start = controller.wheelStart(drawnAt: Date())
+        durationEdit = RestDurationEdit(initialSeconds: start.seconds, runningDeadline: start.deadline)
     }
 
     private func adjustButton(title: String, seconds: Int, running: Bool) -> some View {

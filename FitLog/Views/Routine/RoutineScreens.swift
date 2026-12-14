@@ -500,7 +500,7 @@ private struct DurationField: View {
             DurationWheelSheet(title: "時間", initialSeconds: seconds,
                                maximumSeconds: TimeFormat.maxSeconds) { newValue in
                 seconds = newValue
-                return true
+                return .applied
             }
         }
     }
