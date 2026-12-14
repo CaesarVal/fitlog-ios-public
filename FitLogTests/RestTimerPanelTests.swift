@@ -97,6 +97,33 @@ final class RestTimerPanelTests: XCTestCase {
     }
 
     @MainActor
+    func testSettingRestWheelUpdatesOnlyTheSelectedTimerAndCancelsAtZero() async {
+        let center = FakeCenter(), activity = LiveActivityProbe()
+        let controller = makeController(center: center, probe: AlarmProbe(clock: start), activity: activity)
+        controller.setManualSeconds(75)
+        XCTAssertEqual(controller.manualSeconds, 75)
+        XCTAssertNil(controller.timer.endDate)
+        XCTAssertTrue(activity.deadlines.isEmpty)
+
+        controller.startManual()
+        let original = start.addingTimeInterval(75)
+        let changed = start.addingTimeInterval(95)
+        controller.setRemainingSeconds(95, forDeadline: original)
+        await settle(controller)
+        XCTAssertEqual(controller.timer.endDate, changed)
+        XCTAssertEqual(controller.manualSeconds, 75)
+        XCTAssertEqual(activity.deadlines, [original, changed])
+        XCTAssertEqual(interval(center.added.last), 95)
+
+        controller.setRemainingSeconds(20, forDeadline: original)
+        XCTAssertEqual(controller.timer.endDate, changed)
+        controller.setRemainingSeconds(0, forDeadline: changed)
+        XCTAssertEqual(controller.timer.remaining(now: start), 0)
+        XCTAssertEqual(activity.deadlines, [original, changed, nil])
+        XCTAssertTrue(center.pendingIds.isEmpty)
+    }
+
+    @MainActor
     private func settle(_ controller: RestTimerController) async {
         _ = await controller.lastSchedule?.value
     }

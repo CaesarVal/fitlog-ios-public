@@ -12,10 +12,6 @@ enum SetInputText {
         value == .zero ? "" : formatted()
     }
 
-    static func duration(_ seconds: Int) -> String {
-        value(seconds, formatted: TimeFormat.hoursMinutesSeconds(seconds))
-    }
-
     static func parse<Format: ParseableFormatStyle>(_ text: String, using format: Format) -> Format.FormatInput?
     where Format.FormatOutput == String {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

@@ -17,31 +17,6 @@ enum TimeFormat {
         let value = max(0, seconds)
         return String(format: "%02d:%02d:%02d", value / 3600, (value % 3600) / 60, value % 60)
     }
-
-    /// 入力の読み取り。「15」は15分、「15:30」は15分30秒、「1:15:00」は1時間15分。
-    /// 「:」の後ろ（分・秒）は2桁ちょうど。「10:7」のような入力途中の形は読めないものとして nil。
-    static func parseDuration(_ text: String) -> Int? {
-        let parts = text.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
-        guard (1...3).contains(parts.count) else { return nil }
-        guard parts.dropFirst().allSatisfy({ $0.count == 2 }) else { return nil }
-        let numbers = parts.map { Int($0) }
-        guard numbers.allSatisfy({ $0 != nil && $0! >= 0 }) else { return nil }
-        let values = numbers.compactMap { $0 }
-        // 上限は 99:59:59（表示が時2桁のため）。大きな数の貼り付けで桁あふれしないよう、掛ける前に範囲を見る。
-        let seconds: Int
-        switch values.count {
-        case 1:
-            guard values[0] <= maxSeconds / 60 else { return nil }
-            seconds = values[0] * 60
-        case 2:
-            guard values[0] <= maxSeconds / 60, values[1] < 60 else { return nil }
-            seconds = values[0] * 60 + values[1]
-        default:
-            guard values[0] <= 99, values[1] < 60, values[2] < 60 else { return nil }
-            seconds = values[0] * 3600 + values[1] * 60 + values[2]
-        }
-        return seconds <= maxSeconds ? seconds : nil
-    }
 }
 
 /// 休憩タイマー（SPEC.md §8）。セットの完了で始まり、残り時間を数える。

@@ -8,6 +8,8 @@ struct ExerciseMenuSheet: View {
     let exerciseName: String
     let category: BodyPart?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @State private var showRestWheel = false
 
     var body: some View {
         NavigationStack {
@@ -23,14 +25,16 @@ struct ExerciseMenuSheet: View {
                 } label: {
                     Label("メニュー交換", systemImage: "arrow.triangle.2.circlepath")
                 }
-                NavigationLink {
-                    RestTimePicker(item: item, onDone: { dismiss() })
-                } label: {
+                Button { showRestWheel = true } label: {
                     HStack {
                         Label("休憩タイマー", systemImage: "timer")
+                            .foregroundStyle(Theme.text)
                         Spacer()
-                        Text(TimeFormat.minutesSeconds(item.restSec))
+                        Text(item.restSec == 0 ? "なし" : TimeFormat.minutesSeconds(item.restSec))
                             .monospacedDigit()
+                            .foregroundStyle(Theme.subtext)
+                        Image(systemName: "chevron.down")
+                            .font(.caption)
                             .foregroundStyle(Theme.subtext)
                     }
                 }
@@ -56,6 +60,12 @@ struct ExerciseMenuSheet: View {
                     Button { dismiss() } label: { Image(systemName: "xmark") }
                         .accessibilityLabel("閉じる")
                 }
+            }
+        }
+        .sheet(isPresented: $showRestWheel) {
+            DurationWheelSheet(title: "種目の休憩時間", initialSeconds: item.restSec,
+                               maximumSeconds: max(RestTimerController.maxManualSeconds, item.restSec)) { seconds in
+                WorkoutStore(context: modelContext).setRestAndSave(item, seconds: seconds)
             }
         }
     }
@@ -211,43 +221,6 @@ enum ReplaceText {
             return "入力済みのセット\(count)件（完了済みを含む）は、そのまま\(name)の記録になります。"
         case .clearsSets(let count):
             return "\(name)は記録の形が違うため、入力済みのセット\(count)件の値と完了を消します（セットの数は残します）。"
-        }
-    }
-}
-
-/// この種目の休憩時間を選ぶ（30秒刻み）。
-private struct RestTimePicker: View {
-    let item: WorkoutExercise
-    let onDone: () -> Void
-    @Environment(\.modelContext) private var modelContext
-    @State private var saveFailed = false
-
-    var body: some View {
-        List(RestOptions.seconds, id: \.self) { seconds in
-            Button {
-                if WorkoutStore(context: modelContext).setRestAndSave(item, seconds: seconds) {
-                    onDone()
-                } else {
-                    saveFailed = true
-                }
-            } label: {
-                HStack {
-                    Text(seconds == 0 ? "なし" : TimeFormat.minutesSeconds(seconds))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.text)
-                    Spacer()
-                    if item.restSec == seconds {
-                        Image(systemName: "checkmark").foregroundStyle(Theme.primary)
-                    }
-                }
-            }
-        }
-        .themedListBackground()
-        .navigationTitle("休憩タイマー")
-        .alert("保存できませんでした", isPresented: $saveFailed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("もう一度お試しください。")
         }
     }
 }

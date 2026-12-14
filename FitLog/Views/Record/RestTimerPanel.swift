@@ -11,6 +11,13 @@ struct RestTimerPanel: View {
     let controller: RestTimerController
     @Environment(\.dismiss) private var dismiss
     @State private var showSettings = false
+    @State private var durationEdit: RestDurationEdit?
+
+    private struct RestDurationEdit: Identifiable {
+        let id = UUID()
+        let initialSeconds: Int
+        let runningDeadline: Date?
+    }
 
     var body: some View {
         NavigationStack {
@@ -39,6 +46,20 @@ struct RestTimerPanel: View {
                 RestTimerSettingsSheet(controller: controller)
                     .presentationDetents([.medium, .large])
             }
+            .sheet(item: $durationEdit) { edit in
+                DurationWheelSheet(title: edit.runningDeadline == nil ? "休憩時間" : "残り時間",
+                                   initialSeconds: edit.initialSeconds,
+                                   maximumSeconds: max(RestTimerController.maxManualSeconds, edit.initialSeconds)) { seconds in
+                    if seconds != edit.initialSeconds {
+                        if let deadline = edit.runningDeadline {
+                            controller.setRemainingSeconds(seconds, forDeadline: deadline)
+                        } else {
+                            controller.setManualSeconds(seconds)
+                        }
+                    }
+                    return true
+                }
+            }
         }
     }
 
@@ -57,12 +78,21 @@ struct RestTimerPanel: View {
                 }
             }
 
-            Text(TimeFormat.minutesSeconds(state.displaySeconds))
-                .font(.system(size: 72, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(Theme.text)
-                .minimumScaleFactor(0.5)
-                .lineLimit(1)
-                .accessibilityLabel(Text(state.accessibilityLabel))
+            Button(action: openDurationWheel) {
+                VStack(spacing: 2) {
+                    Text(TimeFormat.minutesSeconds(state.displaySeconds))
+                        .font(.system(size: 72, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Theme.text)
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                    Label("時間を設定", systemImage: "chevron.down")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.subtext)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(state.accessibilityLabel))
+            .accessibilityHint("休憩時間の選択を開きます")
 
             HStack(spacing: 16) {
                 adjustButton(title: "−10秒", seconds: -10, running: state.isRunning)
@@ -95,6 +125,15 @@ struct RestTimerPanel: View {
             }
         }
         .padding(24)
+    }
+
+    private func openDurationWheel() {
+        let now = Date()
+        if let remaining = controller.timer.remaining(now: now), remaining > 0 {
+            durationEdit = RestDurationEdit(initialSeconds: remaining, runningDeadline: controller.timer.endDate)
+        } else {
+            durationEdit = RestDurationEdit(initialSeconds: controller.manualSeconds, runningDeadline: nil)
+        }
     }
 
     private func adjustButton(title: String, seconds: Int, running: Bool) -> some View {

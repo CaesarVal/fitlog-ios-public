@@ -481,29 +481,28 @@ private struct TargetTextField: View {
     }
 }
 
-/// 時間の入力（「15」は15分、「15:30」は15分30秒、「1:15:00」は1時間15分）。
-/// 正しい形になった時点で反映し、読めない入力は欄を離れたら元の表示に戻す。
+/// ルーティンの有酸素時間も、ホイールで確定した値だけを反映する。
 private struct DurationField: View {
     @Binding var seconds: Int
-    @State private var text = ""
-    @FocusState private var focused: Bool
+    @State private var showWheel = false
 
     var body: some View {
-        TextField("00:00:00", text: Binding(get: { text }, set: { newValue in
-            text = newValue
-            if let value = TimeFormat.parseDuration(newValue) { seconds = value }
-        }))
-            .keyboardType(.numbersAndPunctuation)
-            .multilineTextAlignment(.center)
-            .focused($focused)
-            .onChange(of: focused) { _, isFocused in
-                if !isFocused { text = SetInputText.duration(seconds) }
+        Button { showWheel = true } label: {
+            Text(TimeFormat.hoursMinutesSeconds(seconds))
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+                .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("時間")
+        .accessibilityValue(Text(TimeFormat.hoursMinutesSeconds(seconds)))
+        .sheet(isPresented: $showWheel) {
+            DurationWheelSheet(title: "時間", initialSeconds: seconds,
+                               maximumSeconds: TimeFormat.maxSeconds) { newValue in
+                seconds = newValue
+                return true
             }
-            .onAppear { text = SetInputText.duration(seconds) }
-            .padding(.vertical, 6)
-            .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
-            .frame(maxWidth: .infinity)
-            .keepsKeyboardOnTap()
+        }
     }
 }
 

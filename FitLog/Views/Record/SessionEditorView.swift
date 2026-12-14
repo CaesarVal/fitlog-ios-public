@@ -16,7 +16,6 @@ struct SessionEditorView: View {
     @State private var confirmDeleteAll = false
     @State private var saveError: String?
     @State private var otherActiveId: UUID?
-    @State private var validation = SetInputValidation()
 
     init(sessionId: UUID) {
         self.sessionId = sessionId
@@ -102,7 +101,6 @@ struct SessionEditorView: View {
         } message: {
             Text("同時に2つのトレーニングは開始できません。実施中の記録を終えてから開始してください。")
         }
-        .environment(validation)
         .onAppear(perform: loadRestSettings)
         .sheet(isPresented: $showRestPanel) {
             RestTimerPanel(controller: rest)
@@ -146,21 +144,15 @@ struct SessionEditorView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .foregroundStyle(Theme.onPrimary)
-                    .background(allItems.isEmpty || validation.hasInvalid ? Theme.subtext : Theme.text,
+                    .background(allItems.isEmpty ? Theme.subtext : Theme.text,
                                 in: RoundedRectangle(cornerRadius: 14))
             }
-            .disabled(allItems.isEmpty || validation.hasInvalid)
+            .disabled(allItems.isEmpty)
             .padding()
             .background(Theme.card)
         case .inProgress:
             VStack(spacing: 0) {
-                if validation.hasInvalid {
-                    Text("時間を確定してください（改行キー）。形の例: 15、15:30、1:15:00")
-                        .font(.caption)
-                        .foregroundStyle(BodyPart.chest.textColor)
-                        .padding(.top, 8)
-                }
-                WorkoutTimerBar(session: session, restTimer: rest.timer, canFinish: !validation.hasInvalid,
+                WorkoutTimerBar(session: session, restTimer: rest.timer,
                                 onTapRest: { showRestPanel = true }) {
                     guard store.finishAndSave(session) else {
                         saveError = "入力はそのままです。もう一度「終了」を押してください。"
@@ -195,7 +187,6 @@ private struct SessionMemoField: View {
 private struct WorkoutTimerBar: View {
     let session: WorkoutSession
     let restTimer: RestTimer
-    let canFinish: Bool
     /// 休憩タイマーをタップしたら拡大表示を開く。
     let onTapRest: () -> Void
     let onFinish: () -> Void
@@ -235,9 +226,8 @@ private struct WorkoutTimerBar: View {
                         .font(.headline)
                         .frame(width: 96, height: 48)
                         .foregroundStyle(Theme.onPrimary)
-                        .background(canFinish ? Theme.primary : Theme.subtext, in: RoundedRectangle(cornerRadius: 14))
+                        .background(Theme.primary, in: RoundedRectangle(cornerRadius: 14))
                 }
-                .disabled(!canFinish)
             }
             .padding()
             .background(Theme.card)
@@ -437,9 +427,7 @@ private struct SetRow: View {
     @Bindable var set: WorkoutSet
     let recordType: RecordType
     let onCompleteSet: () -> Void
-    @Environment(SetInputValidation.self) private var validation
-    @State private var durationText = ""
-    @FocusState private var durationFocused: Bool
+    @State private var showDurationWheel = false
 
     var body: some View {
         HStack {
@@ -470,57 +458,35 @@ private struct SetRow: View {
         }
         .foregroundStyle(Theme.text)
         .opacity(set.isCompleted ? 0.45 : 1)
-        .onAppear { durationText = SetInputText.duration(set.durationSec) }
-        // 確定せずに画面を離れたら、入力中の文字は捨てて元の値を残す
-        .onDisappear { validation.clear(set.id) }
+        .sheet(isPresented: $showDurationWheel) {
+            DurationWheelSheet(title: "時間", initialSeconds: set.durationSec,
+                               maximumSeconds: TimeFormat.maxSeconds) { seconds in
+                set.durationSec = seconds
+                return true
+            }
+        }
     }
 
     private func numberField(value: Binding<Double>) -> some View {
         SetNumericField(value: value, format: FloatingPointFormatStyle<Double>.number, keyboard: .decimalPad)
             .modifier(SetCellStyle())
+            .keepsKeyboardOnTap()
     }
 
     private func intField(value: Binding<Int>) -> some View {
         SetNumericField(value: value, format: IntegerFormatStyle<Int>.number, keyboard: .numberPad)
             .modifier(SetCellStyle())
+            .keepsKeyboardOnTap()
     }
 
-    /// 時間欄。正しい形のときだけ値に反映し、正しくない間は赤枠にして開始・終了を止める。
-    /// 「10:7」のような入力途中の形は正しくないものとして扱う（秒・分は2桁）。
     private var durationField: some View {
-        let isInvalid = validation.isInvalid(set.id)
-        return TextField("00:00:00", text: Binding(get: { durationText }, set: { text in
-            durationText = text
-            trackEditing()
-        }))
-            .keyboardType(.numbersAndPunctuation)
-            .focused($durationFocused)
-            .onChange(of: durationFocused) { _, focused in if !focused { commitDuration() } }
-            .onSubmit(commitDuration)
-            .modifier(SetCellStyle())
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(isInvalid ? BodyPart.chest.color : .clear, lineWidth: 1.5))
-            .accessibilityHint(isInvalid ? "時間の形が正しくありません" : "")
-    }
-
-    /// 入力中は値に反映しない（「15:30」を打つ途中の「15」を 15分にしない）。
-    private func trackEditing() {
-        if durationText == SetInputText.duration(set.durationSec) {
-            validation.clear(set.id)
-        } else {
-            validation.markPending(set.id)
+        Button { showDurationWheel = true } label: {
+            Text(TimeFormat.hoursMinutesSeconds(set.durationSec))
+                .modifier(SetCellStyle())
         }
-    }
-
-    /// 改行キー、または欄から離れたときに確定する。
-    private func commitDuration() {
-        guard validation.hasPendingOrInvalid(set.id) else { return }
-        if let result = DurationInput.commit(durationText) {
-            set.durationSec = result.seconds
-            durationText = SetInputText.duration(result.seconds)
-            validation.clear(set.id)
-        } else {
-            validation.markInvalid(set.id)
-        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("時間")
+        .accessibilityValue(Text(TimeFormat.hoursMinutesSeconds(set.durationSec)))
     }
 }
 
@@ -533,48 +499,5 @@ private struct SetCellStyle: ViewModifier {
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.subtext.opacity(0.35)))
             .frame(maxWidth: .infinity)
-            .keepsKeyboardOnTap()
-    }
-}
-
-/// 時間欄の状態（セット ID ごと）。
-/// 入力中で未確定の欄（pending）と、確定したが読めなかった欄（invalid）が1つでも残っていれば、
-/// 開始・終了を押せないようにする。
-@Observable
-final class SetInputValidation {
-    private(set) var pending: Set<UUID> = []
-    private(set) var invalid: Set<UUID> = []
-
-    var hasInvalid: Bool { !pending.isEmpty || !invalid.isEmpty }
-
-    /// 赤枠を出すのは、確定して読めなかった欄だけ。
-    func isInvalid(_ id: UUID) -> Bool { invalid.contains(id) }
-
-    /// 入力中（まだ値に反映していない）。
-    func markPending(_ id: UUID) {
-        invalid.remove(id)
-        pending.insert(id)
-    }
-
-    /// 確定したが読めなかった。
-    func markInvalid(_ id: UUID) {
-        pending.remove(id)
-        invalid.insert(id)
-    }
-
-    func hasPendingOrInvalid(_ id: UUID) -> Bool { pending.contains(id) || invalid.contains(id) }
-
-    func clear(_ id: UUID) {
-        pending.remove(id)
-        invalid.remove(id)
-    }
-}
-
-/// 時間欄の確定（レビュー指摘）。入力中は値に反映せず、確定したときだけ読む。
-enum DurationInput {
-    /// 確定した文字列を読む。読めれば秒数と整えた表示、読めなければ nil（値は元のまま）。
-    static func commit(_ text: String) -> (seconds: Int, text: String)? {
-        guard let seconds = TimeFormat.parseDuration(text) else { return nil }
-        return (seconds, TimeFormat.hoursMinutesSeconds(seconds))
     }
 }

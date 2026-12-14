@@ -273,7 +273,25 @@ final class RestTimerController {
 
     /// 手動で始める秒数を増減する（0〜99分59秒）。
     func adjustManual(by seconds: Int) {
-        manualSeconds = min(Self.maxManualSeconds, max(0, manualSeconds + seconds))
+        setManualSeconds(manualSeconds + seconds)
+    }
+
+    /// 次に手動開始する時間だけを設定し、進行中の休憩は変えない。
+    func setManualSeconds(_ seconds: Int) {
+        manualSeconds = min(Self.maxManualSeconds, max(0, seconds))
+    }
+
+    /// 今回の残り時間を設定。編集中に終了・交代した休憩は開始し直さない。
+    func setRemainingSeconds(_ seconds: Int, forDeadline deadline: Date) {
+        let current = now()
+        guard timer.endDate == deadline, deadline > current else { return }
+        let value = min(TimeFormat.maxSeconds, max(0, seconds))
+        timer.start(seconds: value, now: current)
+        if value > 0 {
+            reschedule()
+        } else {
+            cancelReminders()
+        }
     }
 
     /// 今回の休憩だけ残り時間を増減する。0 になったら休憩を終える（予約を取り消す）。
