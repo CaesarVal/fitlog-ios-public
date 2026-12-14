@@ -72,6 +72,30 @@ final class SessionEditorTests: XCTestCase {
         XCTAssertEqual(DurationInput.commit("15")?.seconds, 900)
     }
 
+    func testZeroIsOnlyAPlaceholder() {
+        XCTAssertEqual(SetInputText.value(0, formatted: "0"), "")
+        XCTAssertEqual(SetInputText.value(0.0, formatted: "0"), "")
+        XCTAssertEqual(SetInputText.value(12, formatted: "12"), "12")
+        XCTAssertEqual(SetInputText.value(0.5, formatted: "0.5"), "0.5")
+        XCTAssertEqual(SetInputText.withZeroPlaceholder("0"), "")
+        XCTAssertEqual(SetInputText.withZeroPlaceholder("12"), "12")
+        XCTAssertEqual(SetInputText.duration(0), "")
+        XCTAssertEqual(SetInputText.duration(930), "00:15:30")
+        XCTAssertEqual(DurationInput.commit("0")?.seconds, 0)
+    }
+
+    func testNumericDraftUsesLocaleAndDoesNotCommitEmptyOrInvalidText() {
+        let locale = Locale(identifier: "ja_JP")
+        let integers = IntegerFormatStyle<Int>.number.locale(locale)
+        let decimals = FloatingPointFormatStyle<Double>.number.locale(locale)
+        XCTAssertEqual(SetInputText.parse("12", using: integers), 12)
+        XCTAssertEqual(SetInputText.parse("0", using: integers), 0)
+        XCTAssertEqual(SetInputText.parse("0.5", using: decimals), 0.5)
+        XCTAssertNil(SetInputText.parse("", using: integers))
+        XCTAssertNil(SetInputText.parse("  ", using: decimals))
+        XCTAssertNil(SetInputText.parse("abc", using: decimals))
+    }
+
     /// セット表の列は記録タイプで変わる。
     func testSetColumns() {
         XCTAssertEqual(SetColumns.titles(for: .weightReps), ["セット", "kg", "回", "完了"])

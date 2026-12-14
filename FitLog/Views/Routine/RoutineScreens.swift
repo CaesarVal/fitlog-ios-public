@@ -124,6 +124,8 @@ struct RoutineEditView: View {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.interactively)
+            .dismissKeyboardOnOutsideTap()
             bottomButtons
         }
         .background(Theme.background)
@@ -173,6 +175,7 @@ struct RoutineEditView: View {
                 }
                 .padding(12)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                .keepsKeyboardOnTap()
         }
     }
 
@@ -454,24 +457,27 @@ private struct TargetTextField: View {
     @State private var text = ""
     @FocusState private var focused: Bool
 
+    private var inputText: String { SetInputText.withZeroPlaceholder(display) }
+
     var body: some View {
-        TextField("0", text: $text)
+        TextField("0", text: Binding(get: { text }, set: { newValue in
+            text = newValue
+            _ = apply(newValue)
+        }))
             .keyboardType(keyboard)
             .multilineTextAlignment(.center)
             .focused($focused)
-            .onAppear { text = display }
-            .onChange(of: text) { _, newValue in
-                if focused { _ = apply(newValue) }
-            }
+            .onAppear { text = inputText }
             .onChange(of: focused) { _, isFocused in
-                if !isFocused { text = display }
+                if !isFocused { text = inputText }
             }
-            .onChange(of: display) { _, newValue in
+            .onChange(of: inputText) { _, newValue in
                 if !focused { text = newValue }
             }
             .padding(.vertical, 6)
             .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
             .frame(maxWidth: .infinity)
+            .keepsKeyboardOnTap()
     }
 }
 
@@ -483,20 +489,21 @@ private struct DurationField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("00:00:00", text: $text)
+        TextField("00:00:00", text: Binding(get: { text }, set: { newValue in
+            text = newValue
+            if let value = TimeFormat.parseDuration(newValue) { seconds = value }
+        }))
             .keyboardType(.numbersAndPunctuation)
             .multilineTextAlignment(.center)
             .focused($focused)
-            .onChange(of: text) { _, newValue in
-                if focused, let value = TimeFormat.parseDuration(newValue) { seconds = value }
-            }
             .onChange(of: focused) { _, isFocused in
-                if !isFocused { text = TimeFormat.hoursMinutesSeconds(seconds) }
+                if !isFocused { text = SetInputText.duration(seconds) }
             }
-            .onAppear { text = TimeFormat.hoursMinutesSeconds(seconds) }
+            .onAppear { text = SetInputText.duration(seconds) }
             .padding(.vertical, 6)
             .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
             .frame(maxWidth: .infinity)
+            .keepsKeyboardOnTap()
     }
 }
 

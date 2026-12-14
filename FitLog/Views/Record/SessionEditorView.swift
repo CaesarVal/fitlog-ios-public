@@ -58,6 +58,8 @@ struct SessionEditorView: View {
                 }
                 .padding()
             }
+            .scrollDismissesKeyboard(.interactively)
+            .dismissKeyboardOnOutsideTap()
             bottomBar(session)
         }
         .navigationTitle(AppRoute.dayTitle(session.date, suffix: " トレーニング"))
@@ -185,6 +187,7 @@ private struct SessionMemoField: View {
             .lineLimit(1...4)
             .padding(12)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+            .keepsKeyboardOnTap()
     }
 }
 
@@ -292,6 +295,7 @@ private struct WorkoutExerciseBlock: View {
                 TextField(previousMemo ?? "メモを入力", text: $item.memo)
                     .padding(10)
                     .background(Theme.background, in: RoundedRectangle(cornerRadius: 10))
+                    .keepsKeyboardOnTap()
                 Button("最近の記録") { showRecent = true }
                     .font(.caption.bold())
                     .tint(Theme.primary)
@@ -466,20 +470,18 @@ private struct SetRow: View {
         }
         .foregroundStyle(Theme.text)
         .opacity(set.isCompleted ? 0.45 : 1)
-        .onAppear { durationText = TimeFormat.hoursMinutesSeconds(set.durationSec) }
+        .onAppear { durationText = SetInputText.duration(set.durationSec) }
         // 確定せずに画面を離れたら、入力中の文字は捨てて元の値を残す
         .onDisappear { validation.clear(set.id) }
     }
 
     private func numberField(value: Binding<Double>) -> some View {
-        TextField("0", value: value, format: .number)
-            .keyboardType(.decimalPad)
+        SetNumericField(value: value, format: FloatingPointFormatStyle<Double>.number, keyboard: .decimalPad)
             .modifier(SetCellStyle())
     }
 
     private func intField(value: Binding<Int>) -> some View {
-        TextField("0", value: value, format: .number)
-            .keyboardType(.numberPad)
+        SetNumericField(value: value, format: IntegerFormatStyle<Int>.number, keyboard: .numberPad)
             .modifier(SetCellStyle())
     }
 
@@ -487,10 +489,12 @@ private struct SetRow: View {
     /// 「10:7」のような入力途中の形は正しくないものとして扱う（秒・分は2桁）。
     private var durationField: some View {
         let isInvalid = validation.isInvalid(set.id)
-        return TextField("00:00:00", text: $durationText)
+        return TextField("00:00:00", text: Binding(get: { durationText }, set: { text in
+            durationText = text
+            trackEditing()
+        }))
             .keyboardType(.numbersAndPunctuation)
             .focused($durationFocused)
-            .onChange(of: durationText) { trackEditing() }
             .onChange(of: durationFocused) { _, focused in if !focused { commitDuration() } }
             .onSubmit(commitDuration)
             .modifier(SetCellStyle())
@@ -500,7 +504,7 @@ private struct SetRow: View {
 
     /// 入力中は値に反映しない（「15:30」を打つ途中の「15」を 15分にしない）。
     private func trackEditing() {
-        if durationText == TimeFormat.hoursMinutesSeconds(set.durationSec) {
+        if durationText == SetInputText.duration(set.durationSec) {
             validation.clear(set.id)
         } else {
             validation.markPending(set.id)
@@ -512,7 +516,7 @@ private struct SetRow: View {
         guard validation.hasPendingOrInvalid(set.id) else { return }
         if let result = DurationInput.commit(durationText) {
             set.durationSec = result.seconds
-            durationText = result.text
+            durationText = SetInputText.duration(result.seconds)
             validation.clear(set.id)
         } else {
             validation.markInvalid(set.id)
@@ -529,6 +533,7 @@ private struct SetCellStyle: ViewModifier {
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.subtext.opacity(0.35)))
             .frame(maxWidth: .infinity)
+            .keepsKeyboardOnTap()
     }
 }
 
