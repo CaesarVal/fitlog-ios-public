@@ -54,10 +54,11 @@ final class RestTimerPanelTests: XCTestCase {
         init(clock: Date) { self.clock = clock }
 
         func make() -> RestAlarm {
-            RestAlarm(now: { [unowned self] in MainActor.assumeIsolated { self.clock } },
-                      isActive: { [unowned self] in self.active },
-                      play: { [unowned self] in self.played.append($0) },
-                      sleep: { [unowned self] seconds in await self.advance(seconds) })
+            // テストが終わったあとに残った予約が動いても落ちないよう、強く参照する
+            RestAlarm(now: { MainActor.assumeIsolated { self.clock } },
+                      isActive: { self.active },
+                      play: { self.played.append($0) },
+                      sleep: { seconds in await self.advance(seconds) })
         }
 
         private func advance(_ seconds: TimeInterval) { clock = clock.addingTimeInterval(seconds + lateBy) }

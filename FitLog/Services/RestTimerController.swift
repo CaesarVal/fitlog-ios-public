@@ -166,6 +166,8 @@ final class RestTimerController {
     @ObservationIgnored private let now: () -> Date
     /// 直近の通知の予約（テストで終わりを待つため）。
     @ObservationIgnored private(set) var lastSchedule: Task<Bool, Never>?
+    /// 予約し直し・取り消しのたびに進める。通知の予約処理が始まる前に取り消された（スキップなど）ら、その予約はしない。
+    @ObservationIgnored private var scheduleGeneration = 0
     /// 直近のアラーム音の予約（テストで終わりを待つため）。
     var alarmTaskForTesting: Task<Void, Never>? { alarm.lastTask }
 
@@ -236,6 +238,7 @@ final class RestTimerController {
     }
 
     private func cancelReminders() {
+        scheduleGeneration += 1
         alarm.cancel()
         notifier.cancel()
     }
@@ -246,6 +249,12 @@ final class RestTimerController {
         alarm.schedule(until: end, enabled: settings.alarmSoundEnabled, volume: settings.volume)
         let name = exerciseName, enabled = notificationsEnabled, sound = settings.alarmSoundEnabled
         let notifier = notifier
-        lastSchedule = Task { await notifier.schedule(until: end, exerciseName: name, enabled: enabled, sound: sound) }
+        scheduleGeneration += 1
+        let mine = scheduleGeneration
+        lastSchedule = Task { [weak self] in
+            // 始まる前に取り消し・予約し直しがあれば何もしない（始まったあとの取り消しは RestNotifier が扱う）
+            guard let self, mine == self.scheduleGeneration else { return false }
+            return await notifier.schedule(until: end, exerciseName: name, enabled: enabled, sound: sound)
+        }
     }
 }
