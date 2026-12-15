@@ -22,6 +22,7 @@ struct AddTrainingHubView: View {
                                 .foregroundStyle(Theme.primary)
                                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.primary, lineWidth: 1.5))
                         }
+                        .buttonStyle(.pressable)
 
                         Button { navigator.push(.menuSelect(day: day)) } label: {
                             Text("メニューから選択")
@@ -30,6 +31,7 @@ struct AddTrainingHubView: View {
                                 .foregroundStyle(Theme.onPrimary)
                                 .background(Theme.primary, in: RoundedRectangle(cornerRadius: 12))
                         }
+                        .buttonStyle(.pressable)
                     }
                 }
                 .padding()
@@ -51,7 +53,8 @@ struct AddTrainingHubView: View {
                 .padding()
                 .background(Theme.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 20))
                 }
-                .buttonStyle(.plain)
+                // 大きなカードなので縮みは控えめに
+                .buttonStyle(.pressable(scale: 0.98))
             }
             .padding()
         }
