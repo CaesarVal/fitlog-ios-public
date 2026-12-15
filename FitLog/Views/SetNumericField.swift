@@ -29,6 +29,7 @@ enum SetInputText {
 /// 欄に数字が入っていても、タップして最初に打った文字は元の数字を置き換える（2026-12-16 本人要望）。
 /// 「55」の欄で「60」と打てば「5560」ではなく「60」。何も打たずに離れれば元の数字のまま。
 /// 最初の操作が削除なら欄は空になり、そのまま離れれば元の数字に戻る（上の「空欄は元の値」と同じ）。
+/// 範囲を選んで打った・貼った場合は、その結果のまま（「55」を全選択して「50」を貼れば「50」。typed(from:to:)）。
 struct NumericFieldEdit<Value: Equatable> {
     private var original: Value?
     /// 編集を始めたときに欄に出ていた文字。
@@ -62,15 +63,42 @@ struct NumericFieldEdit<Value: Equatable> {
         return Self.typed(from: old, to: text)
     }
 
-    /// old から new へ変わったときに、新しく入った文字（前後の同じ部分を除いた残り）。削除だけなら空。
+    /// 編集を始めて最初の変化（old → new）のあとに、欄に残す文字。
+    /// - カーソル位置に打った・貼った（元の文字がそのまま残り、どこかに文字が加わった）→ 加わった文字だけ。
+    ///   末尾 → 先頭 → 途中の順に、元の文字が残る置き方を探す（「55」→「556」「655」「565」はどれも「6」）。
+    /// - 削除だけ（元の文字から続いた一部が消えた）→ 空。そのまま離れれば元の数字に戻る。
+    /// - それ以外は、選んだ範囲を置き換えた（全選択して貼り付け、一部を選んで打つ）→ 置き換えた結果のまま。
+    ///   「55」を全選択して「50」を貼ると「50」。前後の同じ数字（5）を消して「0」にはしない。
+    /// 欄の文字の変化しか分からないので、全選択して「元の数字＋続き」を貼った場合（「55」→「550」）は、
+    /// 末尾に「0」を打ったのと区別できない（「0」になる）。全選択して元の数字の一部を貼った場合（「55」→「5」）は
+    /// 削除と区別できず空になり、離れれば元の数字に戻る（途中の値は保存しない）。
     static func typed(from old: String, to new: String) -> String {
         let before = Array(old), after = Array(new)
+        if after.count > before.count, let inserted = insertion(of: before, into: after) {
+            return String(inserted)
+        }
+        if after.count < before.count, isDeletion(from: before, to: after) {
+            return ""
+        }
+        return new
+    }
+
+    /// after が before のどこか1か所に文字を加えたものなら、加わった文字。違えば nil。
+    private static func insertion(of before: [Character], into after: [Character]) -> ArraySlice<Character>? {
+        let extra = after.count - before.count
+        if Array(after.prefix(before.count)) == before { return after.suffix(extra) }
+        if Array(after.suffix(before.count)) == before { return after.prefix(extra) }
         var head = 0
-        while head < before.count, head < after.count, before[head] == after[head] { head += 1 }
-        var tail = 0
-        while tail < before.count - head, tail < after.count - head,
-              before[before.count - 1 - tail] == after[after.count - 1 - tail] { tail += 1 }
-        return String(after[head..<(after.count - tail)])
+        while head < before.count, before[head] == after[head] { head += 1 }
+        guard Array(after[(head + extra)...]) == Array(before[head...]) else { return nil }
+        return after[head..<(head + extra)]
+    }
+
+    /// after が before から続いた1か所を消したものか。
+    private static func isDeletion(from before: [Character], to after: [Character]) -> Bool {
+        var head = 0
+        while head < after.count, before[head] == after[head] { head += 1 }
+        return Array(before[(head + before.count - after.count)...]) == Array(after[head...])
     }
 
     /// 文字が変わったときに反映する値。nil なら値は変えない。
