@@ -38,12 +38,18 @@ enum AppRoute: Hashable {
     case routineMenuSelect(routineId: UUID)
     /// S19/S20 から履歴を選んでルーティンへ足す（S05 と同じ画面）
     case routineHistorySelect(routineId: UUID)
+    /// S08/S09 からメニューを選んで、そのトレーニングの末尾へ足す（S06 と同じ画面。2026-12-16 本人要望）
+    case workoutMenuSelect(sessionId: UUID)
+    /// S08/S09 から履歴を選んで、そのトレーニングの末尾へ足す（S05 と同じ画面。2026-12-16 本人要望）
+    case workoutHistorySelect(sessionId: UUID)
 }
 
 /// 種目を選ぶ画面（S05/S06）の行き先。トレーニングの予定か、ルーティンか。
 enum PickDestination: Hashable {
     case session(day: Date)
     case routine(id: UUID)
+    /// 開いているトレーニング（S08/S09）の末尾へ足す
+    case workout(sessionId: UUID)
 }
 
 extension AppRoute {
@@ -85,6 +91,10 @@ extension AppRoute {
             MenuSelectView(destination: .routine(id: routineId))
         case .routineHistorySelect(let routineId):
             HistorySelectView(destination: .routine(id: routineId))
+        case .workoutMenuSelect(let sessionId):
+            MenuSelectView(destination: .workout(sessionId: sessionId))
+        case .workoutHistorySelect(let sessionId):
+            HistorySelectView(destination: .workout(sessionId: sessionId))
         }
     }
 
@@ -156,6 +166,16 @@ final class AppNavigator {
         }
     }
 
+    /// トレーニング画面（S08/S09）から種目を足し終えたら、選択画面を閉じてそのトレーニング画面へ戻る。
+    func returnToWorkout(sessionId: UUID) {
+        while let last = path.last, last.isWorkoutPicker {
+            path.removeLast()
+        }
+        if path.last != .workout(sessionId: sessionId) {
+            path.append(.workout(sessionId: sessionId))
+        }
+    }
+
     /// 1つ前の画面へ戻る。
     func pop() {
         if !path.isEmpty { path.removeLast() }
@@ -167,6 +187,14 @@ extension AppRoute {
     var isPicker: Bool {
         switch self {
         case .addTraining, .historySelect, .menuSelect, .routineSelect: return true
+        default: return false
+        }
+    }
+
+    /// トレーニング画面から種目を足す途中の画面。
+    var isWorkoutPicker: Bool {
+        switch self {
+        case .workoutMenuSelect, .workoutHistorySelect: return true
         default: return false
         }
     }

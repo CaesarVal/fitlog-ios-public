@@ -32,6 +32,8 @@ struct FitLogApp: App {
         DefaultsSeed.seedIfNeeded(context: context)
         // アプリを開いている間も休憩終了の通知を出す
         UNUserNotificationCenter.current().delegate = ForegroundNotificationDelegate.shared
+        // 種目の動画や休憩のビープで、ほかのアプリの音楽を止めない（音楽に重ねる）
+        MixingAudio.configure()
         // 下部タブ・ナビゲーションバーを配色にそろえる（端末のライト／ダークに連動。段階10）
         AppAppearance.apply()
     }

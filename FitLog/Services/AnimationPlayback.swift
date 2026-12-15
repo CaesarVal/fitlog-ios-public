@@ -8,6 +8,7 @@ protocol LoopPlaying: AnyObject {
 }
 
 /// ループ動画（AVQueuePlayer と、ループを保つ AVPlayerLooper をまとめて持つ）。
+/// 無音で再生し、ほかのアプリの音楽は止めない（MixingAudio）。
 final class LoopingVideo: LoopPlaying {
     let player: AVQueuePlayer
     private let looper: AVPlayerLooper
@@ -15,11 +16,18 @@ final class LoopingVideo: LoopPlaying {
     init(url: URL) {
         let queue = AVQueuePlayer()
         queue.isMuted = true
+        // 動画の音でほかの音を止めない・外部画面へ送らない
+        queue.audiovisualBackgroundPlaybackPolicy = .pauses
+        queue.allowsExternalPlayback = false
+        queue.preventsDisplaySleepDuringVideoPlayback = false
         looper = AVPlayerLooper(player: queue, templateItem: AVPlayerItem(url: url))
         player = queue
     }
 
-    func play() { player.play() }
+    func play() {
+        MixingAudio.configure()
+        player.play()
+    }
     func pause() { player.pause() }
 }
 

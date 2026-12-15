@@ -114,17 +114,33 @@ extension WorkoutStore {
         var target: WorkoutSession?
         let ok = performIsolated {
             let session = try plannedSession(on: day, calendar: calendar) ?? makeSession(on: day)
-            var order = (try fetchExercises(sessionId: session.id).map(\.order).max() ?? -1) + 1
-            for source in usable {
-                let item = WorkoutExercise(sessionId: session.id, exerciseId: source.item.exerciseId,
-                                           order: order, restSec: source.item.restSec)
-                context.insert(item)
-                insertCopies(of: source.sets, into: item)
-                order += 1
-            }
+            try appendCopies(of: usable, to: session.id)
             target = session
         }
         return ok ? target : nil
+    }
+
+    /// 選んだ過去の種目を、開いているトレーニング（S08/S09）の末尾へ重量・回数ごとコピーして保存する（2026-12-16 本人要望）。
+    /// 完了は外す。記録が見つからない・保存に失敗したら false（追加は取り消す）。
+    func copyHistoryAndSave(_ picked: [HistoryItem], toSessionId sessionId: UUID) -> Bool {
+        let usable = picked.filter { $0.exercise != nil }
+        guard !usable.isEmpty else { return false }
+        return performIsolated {
+            guard try fetchSession(id: sessionId) != nil else { throw WorkoutStoreError.sessionNotFound }
+            try appendCopies(of: usable, to: sessionId)
+        }
+    }
+
+    /// 過去の種目を、セッションの末尾へ順にコピーする（保存はしない）。
+    private func appendCopies(of usable: [HistoryItem], to sessionId: UUID) throws {
+        var order = (try fetchExercises(sessionId: sessionId).map(\.order).max() ?? -1) + 1
+        for source in usable {
+            let item = WorkoutExercise(sessionId: sessionId, exerciseId: source.item.exerciseId,
+                                       order: order, restSec: source.item.restSec)
+            context.insert(item)
+            insertCopies(of: source.sets, into: item)
+            order += 1
+        }
     }
 
     /// 過去の記録のセットで、今の種目のセットを置き換えて保存する（S12「この記録を読み込む」）。完了は外す。

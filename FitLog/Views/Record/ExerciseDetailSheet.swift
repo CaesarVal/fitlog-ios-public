@@ -113,14 +113,36 @@ private struct AnimationPage: View {
     var body: some View {
         Group {
             if let video = playback.player as? LoopingVideo {
-                VideoPlayer(player: video.player)
-                    .disabled(true)
+                // 再生コントロールのない表示だけの層（AVPlayerViewController は音の設定を変えることがあるため使わない）
+                PlayerLayerView(player: video.player)
             } else {
                 AssetPlaceholder(text: "アニメーションは準備中です")
             }
         }
         .onAppear { playback.appear() }
         .onDisappear { playback.disappear() }
+    }
+}
+
+/// 動画を表示するだけの層。再生コントロールも音の設定も持たない。
+private struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+
+    final class LayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> LayerView {
+        let view = LayerView()
+        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.player = player
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: LayerView, context: Context) {
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
     }
 }
 

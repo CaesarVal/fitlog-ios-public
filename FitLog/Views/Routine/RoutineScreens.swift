@@ -444,7 +444,7 @@ private struct RoutineTargetRow: View {
 }
 
 /// 目標セットの入力欄。文字が変わるたびに parse で読み、読めたら反映する。欄を離れたら表示を今の値に揃える。
-/// 欄を空にしたら編集開始時の値（未設定なら未設定のまま）へ戻す（NumericFieldEdit）。
+/// 欄を空にしたら編集開始時の値（未設定なら未設定のまま）へ戻す。最初に打った文字は元の数字を置き換える（NumericFieldEdit）。
 private struct TargetTextField<Value: Equatable>: View {
     @Binding var value: Value
     let keyboard: UIKeyboardType
@@ -457,7 +457,8 @@ private struct TargetTextField<Value: Equatable>: View {
     private var inputText: String { SetInputText.withZeroPlaceholder(display(value)) }
 
     var body: some View {
-        TextField("0", text: Binding(get: { text }, set: { newValue in
+        TextField("0", text: Binding(get: { text }, set: { typed in
+            let newValue = edit.replacingOriginal(typed)
             text = newValue
             if let next = edit.value(for: newValue, current: value, parse: parse), next != value {
                 value = next
@@ -469,7 +470,7 @@ private struct TargetTextField<Value: Equatable>: View {
             .onAppear { text = inputText }
             .onChange(of: focused) { _, isFocused in
                 if isFocused {
-                    edit.begin(value)
+                    edit.begin(value, text: inputText)
                 } else {
                     edit.end()
                     text = inputText

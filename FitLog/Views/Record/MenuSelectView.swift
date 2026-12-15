@@ -173,6 +173,12 @@ struct MenuSelectView: View {
                 return
             }
             navigator.showRoutine(id: id)
+        case .workout(let sessionId):
+            guard store.addExercisesAndSave(chosen, toSessionId: sessionId) else {
+                saveFailed = true
+                return
+            }
+            navigator.returnToWorkout(sessionId: sessionId)
         }
     }
 }

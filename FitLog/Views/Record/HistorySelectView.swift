@@ -60,10 +60,18 @@ struct HistorySelectView: View {
         }
     }
 
+    /// 一覧から除く記録（追加先のトレーニング）。
+    private var excludedId: UUID? {
+        if case .workout(let sessionId) = destination { return sessionId }
+        return nil
+    }
+
     private func reload() {
         do {
             // 1件多く読んで、続きがあるかを知る
-            let loaded = try WorkoutStore(context: modelContext).historySessions(limit: limit + 1)
+            // トレーニング画面から開いたときは、その記録自身は出さない（自分を自分へ写さない）
+            var loaded = try WorkoutStore(context: modelContext).historySessions(limit: limit + 1 + (excludedId == nil ? 0 : 1))
+            if let excludedId { loaded.removeAll { $0.id == excludedId } }
             hasMore = loaded.count > limit
             sessions = Array(loaded.prefix(limit))
             loadFailed = false
@@ -193,6 +201,12 @@ struct HistorySelectView: View {
                 return
             }
             navigator.showRoutine(id: id)
+        case .workout(let sessionId):
+            guard store.copyHistoryAndSave(picked, toSessionId: sessionId) else {
+                saveFailed = true
+                return
+            }
+            navigator.returnToWorkout(sessionId: sessionId)
         }
     }
 }

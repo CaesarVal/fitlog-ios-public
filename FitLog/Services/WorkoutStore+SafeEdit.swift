@@ -91,12 +91,29 @@ extension WorkoutStore {
         return true
     }
 
+    /// 選んだ種目を、開いているトレーニング（S08/S09）の末尾へ追加して保存する（2026-12-16 本人要望）。
+    /// 実施中でもそのまま足す（状態や開始時刻は変えない）。記録が見つからない・保存に失敗したら false（追加は取り消す）。
+    func addExercisesAndSave(_ list: [Exercise], toSessionId sessionId: UUID) -> Bool {
+        guard !list.isEmpty else { return false }
+        return performIsolated {
+            guard let session = try fetchSession(id: sessionId) else { throw WorkoutStoreError.sessionNotFound }
+            for exercise in list {
+                try addExercise(exercise, to: session)
+            }
+        }
+    }
+
     /// 選んだ種目をその日の予定のセッションへ追加して保存する（S05/S06/S07）。失敗したら nil。
     func addExercisesAndSave(_ list: [Exercise], on day: Date, calendar: Calendar = .current) -> WorkoutSession? {
         var session: WorkoutSession?
         let ok = performIsolated { session = try addExercises(list, on: day, calendar: calendar) }
         return ok ? session : nil
     }
+}
+
+/// 追加先の記録が見つからないなど。
+enum WorkoutStoreError: Error {
+    case sessionNotFound
 }
 
 /// 削除したセットを戻すための写し。戻すときは新しい ID で作る

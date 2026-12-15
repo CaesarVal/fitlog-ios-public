@@ -55,6 +55,7 @@ struct SessionEditorView: View {
                             onSaveFailed: { saveError = $0 }
                         )
                     }
+                    addExerciseButtons(session)
                 }
                 .padding()
             }
@@ -125,6 +126,30 @@ struct SessionEditorView: View {
         if rest.start(seconds: item.restSec, exerciseName: name, sessionId: session.id) {
             showRestPanel = true
         }
+    }
+
+    // MARK: - 種目の追加（最後の種目の下。2026-12-16 本人要望）
+
+    /// 「履歴から読み込む」「メニューを追加」。選んだ種目はこのトレーニングの末尾に入り、この画面へ戻る。
+    private func addExerciseButtons(_ session: WorkoutSession) -> some View {
+        HStack(spacing: 12) {
+            Button { navigator.push(.workoutHistorySelect(sessionId: session.id)) } label: {
+                Text("履歴から読み込む")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(Theme.text)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.subtext.opacity(0.5), lineWidth: 1))
+            }
+            Button { navigator.push(.workoutMenuSelect(sessionId: session.id)) } label: {
+                Label("メニューを追加", systemImage: "plus")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(Theme.background)
+                    .background(Theme.text, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+        .padding(.top, 4)
     }
 
     // MARK: - 下部バー
