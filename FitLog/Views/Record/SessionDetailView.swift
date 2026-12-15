@@ -100,6 +100,8 @@ struct SessionDetailView: View {
                     .background(Theme.primary, in: RoundedRectangle(cornerRadius: 12))
             }
         }
+        // シェア・記録修正とも、押した瞬間に反応する
+        .buttonStyle(.pressable)
         .padding()
         .background(Theme.card)
     }
