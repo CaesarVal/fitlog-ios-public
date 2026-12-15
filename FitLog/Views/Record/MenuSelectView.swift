@@ -31,8 +31,6 @@ struct MenuSelectView: View {
             filterChips
             List(filtered) { exercise in
                 row(exercise)
-                    .contentShape(Rectangle())
-                    .onTapGesture { toggle(exercise) }
             }
             .themedListBackground()
             .listStyle(.plain)
@@ -83,6 +81,7 @@ struct MenuSelectView: View {
                 .background(isOn ? Theme.primary : Theme.card, in: Capsule())
                 .foregroundStyle(isOn ? Theme.onPrimary : Theme.text)
         }
+        .buttonStyle(.pressable)
     }
 
     // MARK: - 種目行
@@ -90,23 +89,31 @@ struct MenuSelectView: View {
     private func row(_ exercise: Exercise) -> some View {
         let isSelected = selection.contains(exercise.id)
         return HStack(spacing: 12) {
-            Image(systemName: isSelected ? "checkmark.square.fill" : "square")
-                .font(.title3)
-                .foregroundStyle(isSelected ? Theme.primary : Theme.subtext)
-            ExerciseThumbnail(exercise: exercise)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(exercise.name)
-                    .foregroundStyle(Theme.text)
-                Text("\(usageCounts[exercise.id] ?? 0)回")
-                    .font(.caption)
-                    .foregroundStyle(Theme.subtext)
+            // 行は押した瞬間に反応するボタンにする（指を離すまで無反応にしない）。お気に入りの星は別のボタン
+            Button { toggle(exercise) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                        .contentTransition(.symbolEffect(.replace))
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? Theme.primary : Theme.subtext)
+                    ExerciseThumbnail(exercise: exercise)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(exercise.name)
+                            .foregroundStyle(Theme.text)
+                        Text("\(usageCounts[exercise.id] ?? 0)回")
+                            .font(.caption)
+                            .foregroundStyle(Theme.subtext)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
-            Spacer()
+            .buttonStyle(.pressable(scale: 0.98))
             Button { exercise.isFavorite.toggle() } label: {
                 Image(systemName: exercise.isFavorite ? "star.fill" : "star")
+                    .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(exercise.isFavorite ? Theme.accent : Theme.subtext)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable(scale: 0.85))
             .accessibilityLabel(exercise.isFavorite ? "お気に入りを外す" : "お気に入りに追加")
         }
         .accessibilityElement(children: .combine)
@@ -125,6 +132,7 @@ struct MenuSelectView: View {
                     .foregroundStyle(Theme.primary)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.primary, lineWidth: 1.5))
             }
+            .buttonStyle(.pressable)
             .accessibilityLabel("自作種目を作成")
             .sheet(isPresented: $showCreate) {
                 CustomExerciseForm(mode: .create) { created in
@@ -140,6 +148,7 @@ struct MenuSelectView: View {
                     .background(selection.isEmpty ? Theme.subtext : Theme.primary,
                                 in: RoundedRectangle(cornerRadius: 12))
             }
+            .buttonStyle(.pressable)
             .disabled(selection.isEmpty)
         }
         .padding()
