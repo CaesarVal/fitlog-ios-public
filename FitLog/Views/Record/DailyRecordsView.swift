@@ -75,7 +75,8 @@ struct DailyRecordsView: View {
     private func dayCell(_ day: Date) -> some View {
         let isSelected = Calendar.current.isDate(day, inSameDayAs: selectedDay)
         let weekday = Calendar.current.component(.weekday, from: day)
-        return Button { selectedDay = day } label: {
+        // 選んだ日の枠はばねで移る（続けて別の日を押しても、その場から向きを変える）
+        return Button { withAnimation(TouchFeel.toggle) { selectedDay = day } } label: {
             VStack(spacing: 4) {
                 Text(WeekStrip.weekdayLabel(day))
                     .font(.caption2)
@@ -93,6 +94,7 @@ struct DailyRecordsView: View {
             .frame(width: 44, height: 64)
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(isSelected ? Theme.primary : .clear, lineWidth: 2))
         }
+        .buttonStyle(.pressable(scale: 0.92))
         .accessibilityLabel(AppRoute.dayTitle(day, suffix: ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -172,6 +174,7 @@ private struct DailyCardView: View {
                         .foregroundStyle(Theme.subtext)
                 }
             }
+            .buttonStyle(.pressable(scale: 0.98))
             .accessibilityLabel("トレーニング記録の詳細を開く")
 
             HStack {
