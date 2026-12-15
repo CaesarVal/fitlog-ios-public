@@ -27,6 +27,7 @@ enum FabMenuItem: CaseIterable, Identifiable {
 
 /// 右下の FAB（＋）と、開いたときの S02 オーバーレイ。
 /// 開くと背景を暗くし、右下に縦並びの3項目（白丸アイコン付き）と × を出す。
+/// 項目は FAB から広がり、閉じると FAB へ縮んで戻る。開閉はばねで、途中でもう一度押せば向きを変える（TouchFeel）。
 struct FabMenu: View {
     @Binding var isOpen: Bool
     let onSelect: (FabMenuItem) -> Void
@@ -59,21 +60,24 @@ struct FabMenu: View {
                                     .background(Theme.card, in: Circle())
                             }
                         }
+                        .buttonStyle(.pressable)
                         .accessibilityLabel(item.title)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(.scale(scale: 0.4, anchor: .bottomTrailing).combined(with: .opacity))
                     }
                 }
 
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) { isOpen.toggle() }
+                    withAnimation(TouchFeel.reveal) { isOpen.toggle() }
                 } label: {
                     Image(systemName: isOpen ? "xmark" : "plus")
+                        .contentTransition(.symbolEffect(.replace))
                         .font(.title2.bold())
                         .foregroundStyle(Theme.onPrimary)
                         .frame(width: 56, height: 56)
                         .background(Theme.primary, in: Circle())
                         .shadow(radius: 4)
                 }
+                .buttonStyle(.pressable(scale: 0.92))
                 .accessibilityLabel(isOpen ? "閉じる" : "記録する")
             }
             .padding(.trailing, 20)
@@ -82,7 +86,7 @@ struct FabMenu: View {
     }
 
     private func close() {
-        withAnimation(.easeOut(duration: 0.2)) { isOpen = false }
+        withAnimation(TouchFeel.reveal) { isOpen = false }
     }
 }
 
