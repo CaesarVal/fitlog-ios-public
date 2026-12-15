@@ -141,6 +141,7 @@ struct SessionEditorView: View {
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.subtext.opacity(0.5), lineWidth: 1))
             }
+            .buttonStyle(.pressable)
             Button { navigator.push(.workoutMenuSelect(sessionId: session.id)) } label: {
                 Label("メニューを追加", systemImage: "plus")
                     .font(.subheadline.bold())
@@ -148,6 +149,7 @@ struct SessionEditorView: View {
                     .foregroundStyle(Theme.background)
                     .background(Theme.text, in: RoundedRectangle(cornerRadius: 12))
             }
+            .buttonStyle(.pressable)
         }
         .padding(.top, 4)
     }
@@ -175,6 +177,7 @@ struct SessionEditorView: View {
                     .background(allItems.isEmpty ? Theme.subtext : Theme.text,
                                 in: RoundedRectangle(cornerRadius: 14))
             }
+            .buttonStyle(.pressable(scale: 0.98))
             .disabled(allItems.isEmpty)
             .padding()
             .background(Theme.card)
@@ -236,7 +239,7 @@ private struct WorkoutTimerBar: View {
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("大きく表示して、時間の調整やスキップができます")
 
@@ -258,6 +261,7 @@ private struct WorkoutTimerBar: View {
                         .foregroundStyle(Theme.onPrimary)
                         .background(Theme.primary, in: RoundedRectangle(cornerRadius: 14))
                 }
+                .buttonStyle(.pressable)
             }
             .padding()
             .background(Theme.card)
@@ -480,14 +484,21 @@ private struct SetRow: View {
                 if set.isCompleted { onCompleteSet() }
             } label: {
                 Image(systemName: set.isCompleted ? "checkmark.circle.fill" : "circle")
+                    .contentTransition(.symbolEffect(.replace))
                     .font(.title3)
                     .foregroundStyle(set.isCompleted ? Theme.accent : Theme.subtext)
             }
+            .buttonStyle(.pressable(scale: 0.85))
             .frame(maxWidth: .infinity)
             .accessibilityLabel(set.isCompleted ? "完了を外す" : "完了にする")
+            // セット完了は節目なので、控えめな触覚を添える（完了を外したときは鳴らさない）
+            .sensoryFeedback(trigger: set.isCompleted) { _, isCompleted in
+                isCompleted ? .impact(flexibility: .soft, intensity: 0.6) : nil
+            }
         }
         .foregroundStyle(Theme.text)
         .opacity(set.isCompleted ? 0.45 : 1)
+        .animation(TouchFeel.toggle, value: set.isCompleted)
         .sheet(isPresented: $showDurationWheel) {
             DurationWheelSheet(title: "時間", initialSeconds: set.durationSec,
                                maximumSeconds: TimeFormat.maxSeconds) { seconds in
