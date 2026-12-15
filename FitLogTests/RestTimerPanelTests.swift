@@ -720,4 +720,85 @@ final class RestTimerPanelTests: XCTestCase {
         XCTAssertEqual(controller.timer.displayRemaining(drawnAt: clock.now, now: clock.now).map(TimeFormat.minutesSeconds), "01:59")
         XCTAssertEqual(controller.timer.endDate, start.addingTimeInterval(120))
     }
+
+    // MARK: - 記録全体の削除と休憩（SessionEditorView の右上メニュー）
+
+    private struct SaveFailure: Error {}
+
+    /// 記録全体を削除できたら、その記録の休憩を止める。削除後のモデルは読まず、画面が持つ sessionId で止める。
+    @MainActor
+    func testDeletingSessionStopsItsRestUsingKeptId() async throws {
+        let records = try ModelContainer(
+            for: Exercise.self, WorkoutSession.self, WorkoutExercise.self, WorkoutSet.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let recordStore = WorkoutStore(context: ModelContext(records))
+        let session = recordStore.makeSession(on: start)
+        XCTAssertTrue(recordStore.save())
+        let sessionId = session.id
+
+        let center = FakeCenter(), activity = LiveActivityProbe()
+        let controller = makeController(center: center, probe: AlarmProbe(clock: start), activity: activity)
+        controller.start(seconds: 90, exerciseName: nil, sessionId: sessionId)
+        await settle(controller)
+
+        XCTAssertTrue(recordStore.deleteSessionAndStopRest(session, sessionId: sessionId, rest: controller))
+        XCTAssertNil(recordStore.session(id: sessionId))
+        XCTAssertNil(controller.timer.endDate)
+        XCTAssertNil(controller.sessionId)
+        XCTAssertTrue(center.pendingIds.isEmpty)
+        XCTAssertEqual(activity.deadlines.last, .some(nil))
+    }
+
+    /// 削除の保存に失敗したら、休憩は止めない（記録も残る）。
+    @MainActor
+    func testFailedSessionDeleteKeepsRest() async throws {
+        let records = try ModelContainer(
+            for: Exercise.self, WorkoutSession.self, WorkoutExercise.self, WorkoutSet.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let recordContext = ModelContext(records)
+        let recordStore = WorkoutStore(context: recordContext)
+        let failing = WorkoutStore(context: recordContext, saveHandler: { throw SaveFailure() })
+        let session = recordStore.makeSession(on: start)
+        XCTAssertTrue(recordStore.save())
+        let sessionId = session.id
+
+        let center = FakeCenter()
+        let controller = makeController(center: center, probe: AlarmProbe(clock: start))
+        controller.start(seconds: 90, exerciseName: nil, sessionId: sessionId)
+        await settle(controller)
+
+        XCTAssertFalse(failing.deleteSessionAndStopRest(session, sessionId: sessionId, rest: controller))
+        XCTAssertNotNil(recordStore.session(id: sessionId))
+        XCTAssertEqual(controller.timer.endDate, start.addingTimeInterval(90))
+        XCTAssertEqual(controller.sessionId, sessionId)
+        XCTAssertEqual(center.pendingIds.count, 1)
+    }
+
+    /// 別の記録を削除しても、実施中の記録の休憩は止めない。
+    @MainActor
+    func testDeletingOtherSessionKeepsActiveRest() async throws {
+        let records = try ModelContainer(
+            for: Exercise.self, WorkoutSession.self, WorkoutExercise.self, WorkoutSet.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        let recordStore = WorkoutStore(context: ModelContext(records))
+        let active = recordStore.makeSession(on: start)
+        let other = recordStore.makeSession(on: start.addingTimeInterval(-86_400))
+        XCTAssertTrue(recordStore.save())
+        let activeId = active.id, otherId = other.id
+
+        let center = FakeCenter()
+        let controller = makeController(center: center, probe: AlarmProbe(clock: start))
+        controller.start(seconds: 90, exerciseName: nil, sessionId: activeId)
+        await settle(controller)
+
+        XCTAssertTrue(recordStore.deleteSessionAndStopRest(other, sessionId: otherId, rest: controller))
+        XCTAssertNil(recordStore.session(id: otherId))
+        XCTAssertNotNil(recordStore.session(id: activeId))
+        XCTAssertEqual(controller.timer.endDate, start.addingTimeInterval(90))
+        XCTAssertEqual(controller.sessionId, activeId)
+        XCTAssertEqual(center.pendingIds.count, 1)
+    }
 }

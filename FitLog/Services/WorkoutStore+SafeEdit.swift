@@ -81,6 +81,16 @@ extension WorkoutStore {
         performIsolated { try deleteSession(session) }
     }
 
+    /// 記録全体を削除して保存し、保存できたらその記録の休憩だけを止める（S08 の右上メニュー）。
+    /// 削除したモデルは読まない。止める休憩は、呼び出し側が先に持っている sessionId で決める。
+    /// 保存に失敗したとき、または休憩がほかの記録のものなら止めない。
+    @MainActor
+    func deleteSessionAndStopRest(_ session: WorkoutSession, sessionId: UUID, rest: RestTimerController) -> Bool {
+        guard deleteSessionAndSave(session) else { return false }
+        rest.stop(ifSessionId: sessionId)
+        return true
+    }
+
     /// 選んだ種目をその日の予定のセッションへ追加して保存する（S05/S06/S07）。失敗したら nil。
     func addExercisesAndSave(_ list: [Exercise], on day: Date, calendar: Calendar = .current) -> WorkoutSession? {
         var session: WorkoutSession?

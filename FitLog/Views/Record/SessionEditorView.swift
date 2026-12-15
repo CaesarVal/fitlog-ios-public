@@ -77,11 +77,11 @@ struct SessionEditorView: View {
         }
         .confirmationDialog("この日の記録全体を削除しますか？", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
             Button("削除する", role: .destructive) {
-                guard store.deleteSessionAndSave(session) else {
+                // 削除後の session は読まない（止める休憩は、画面が持つ sessionId で決める）
+                guard store.deleteSessionAndStopRest(session, sessionId: sessionId, rest: rest) else {
                     saveError = "記録を削除できませんでした。もう一度お試しください。"
                     return
                 }
-                rest.stop(ifSessionId: session.id)
                 showRestPanel = false
                 navigator.pop()
             }

@@ -425,51 +425,55 @@ private struct RoutineTargetRow: View {
     }
 
     private var weightField: some View {
-        TargetTextField(display: RoutineTargetInput.text(target.weightKg ?? 0), keyboard: .decimalPad) { text in
-            guard let value = RoutineTargetInput.weight(text) else { return false }
-            target.weightKg = value
-            return true
-        }
+        TargetTextField(value: $target.weightKg, keyboard: .decimalPad,
+                        display: { RoutineTargetInput.text($0 ?? 0) },
+                        parse: { RoutineTargetInput.weight($0).map { .some($0) } })
     }
 
     private var kcalField: some View {
-        TargetTextField(display: RoutineTargetInput.text(target.kcal ?? 0), keyboard: .decimalPad) { text in
-            guard let value = RoutineTargetInput.kcal(text) else { return false }
-            target.kcal = value
-            return true
-        }
+        TargetTextField(value: $target.kcal, keyboard: .decimalPad,
+                        display: { RoutineTargetInput.text($0 ?? 0) },
+                        parse: { RoutineTargetInput.kcal($0).map { .some($0) } })
     }
 
     private var repsField: some View {
-        TargetTextField(display: String(target.reps ?? 0), keyboard: .numberPad) { text in
-            guard let value = RoutineTargetInput.reps(text) else { return false }
-            target.reps = value
-            return true
-        }
+        TargetTextField(value: $target.reps, keyboard: .numberPad,
+                        display: { String($0 ?? 0) },
+                        parse: { RoutineTargetInput.reps($0).map { .some($0) } })
     }
 }
 
-/// 目標セットの入力欄。文字が変わるたびに apply で読み、読めたら反映する。欄を離れたら表示を今の値に揃える。
-private struct TargetTextField: View {
-    let display: String
+/// 目標セットの入力欄。文字が変わるたびに parse で読み、読めたら反映する。欄を離れたら表示を今の値に揃える。
+/// 欄を空にしたら編集開始時の値（未設定なら未設定のまま）へ戻す（NumericFieldEdit）。
+private struct TargetTextField<Value: Equatable>: View {
+    @Binding var value: Value
     let keyboard: UIKeyboardType
-    let apply: (String) -> Bool
+    let display: (Value) -> String
+    let parse: (String) -> Value?
     @State private var text = ""
+    @State private var edit = NumericFieldEdit<Value>()
     @FocusState private var focused: Bool
 
-    private var inputText: String { SetInputText.withZeroPlaceholder(display) }
+    private var inputText: String { SetInputText.withZeroPlaceholder(display(value)) }
 
     var body: some View {
         TextField("0", text: Binding(get: { text }, set: { newValue in
             text = newValue
-            _ = apply(newValue)
+            if let next = edit.value(for: newValue, current: value, parse: parse), next != value {
+                value = next
+            }
         }))
             .keyboardType(keyboard)
             .multilineTextAlignment(.center)
             .focused($focused)
             .onAppear { text = inputText }
             .onChange(of: focused) { _, isFocused in
-                if !isFocused { text = inputText }
+                if isFocused {
+                    edit.begin(value)
+                } else {
+                    edit.end()
+                    text = inputText
+                }
             }
             .onChange(of: inputText) { _, newValue in
                 if !focused { text = newValue }
