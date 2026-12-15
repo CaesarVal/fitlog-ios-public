@@ -137,7 +137,7 @@ final class WorkoutAddAndInputTests: XCTestCase {
 
     // MARK: - 2. 数字の欄は最初の入力で置き換える
 
-    /// 画面の欄と同じ順で、編集開始 → 打った結果の文字 → 欄を離れる、を再現する。
+    /// 画面の欄と同じ順で、編集開始 → UITextField が知らせる変更（範囲と文字）→ 欄を離れる、を再現する。
     private struct Field {
         var value: Int
         var text: String
@@ -148,11 +148,25 @@ final class WorkoutAddAndInputTests: XCTestCase {
             text = value == 0 ? "" : String(value)
         }
 
-        mutating func focus() { edit.begin(value, text: text) }
+        mutating func focus() { edit.begin(value, replacesOnFirstInput: true) }
 
-        /// キーボードで打った結果の文字（欄に入っている文字に、打った文字が加わったもの）。
-        mutating func keyboard(_ typed: String) {
-            text = edit.replacingOriginal(typed)
+        /// カーソル（範囲を選んでいない）の位置 at に文字を入れる。at を省けば末尾。
+        mutating func type(_ typed: String, at: Int? = nil) {
+            let location = at ?? (text as NSString).length
+            apply(NumericTextChange(text: text, range: NSRange(location: location, length: 0),
+                                    replacement: typed, hadSelection: false))
+        }
+
+        /// カーソルの前の1文字を消す（削除キー）。
+        mutating func backspace() {
+            let length = (text as NSString).length
+            apply(NumericTextChange(text: text, range: NSRange(location: max(0, length - 1), length: min(1, length)),
+                                    replacement: "", hadSelection: false))
+        }
+
+        private mutating func apply(_ change: NumericTextChange) {
+            guard let shown = edit.apply(change) else { return }
+            text = shown
             if let next = edit.value(for: text, current: value, parse: { Int($0) }), next != value {
                 value = next
             }
@@ -168,24 +182,33 @@ final class WorkoutAddAndInputTests: XCTestCase {
     func testTypingReplacesExistingNumber() {
         var field = Field(55)
         field.focus()
-        field.keyboard("556")
+        field.type("6")
         XCTAssertEqual(field.text, "6")
         XCTAssertEqual(field.value, 6)
-        field.keyboard("60")
+        field.type("0")
         XCTAssertEqual(field.text, "60")
         XCTAssertEqual(field.value, 60)
         field.leave()
         XCTAssertEqual(field.value, 60)
     }
 
-    /// 欄の途中や先頭にカーソルがあっても、最初に打った文字だけが残る。
+    /// 欄の途中や先頭にカーソルがあっても、最初に打った文字だけが残る。カーソル位置に貼っても、貼った文字だけ。
     func testTypingInMiddleAlsoReplaces() {
-        XCTAssertEqual(NumericFieldEdit<Int>.typed(from: "55", to: "565"), "6")
-        XCTAssertEqual(NumericFieldEdit<Int>.typed(from: "55", to: "755"), "7")
-        XCTAssertEqual(NumericFieldEdit<Int>.typed(from: "62.5", to: "62.57"), "7")
-        XCTAssertEqual(NumericFieldEdit<Int>.typed(from: "", to: "8"), "8")
-        // 貼り付けも、貼った文字だけになる
-        XCTAssertEqual(NumericFieldEdit<Int>.typed(from: "55", to: "55120"), "120")
+        var middle = Field(55)
+        middle.focus()
+        middle.type("6", at: 1)
+        XCTAssertEqual(middle.text, "6")
+
+        var head = Field(55)
+        head.focus()
+        head.type("7", at: 0)
+        XCTAssertEqual(head.text, "7")
+
+        var paste = Field(55)
+        paste.focus()
+        paste.type("120")
+        XCTAssertEqual(paste.text, "120")
+        XCTAssertEqual(paste.value, 120)
     }
 
     /// 何も打たずに離れたら、元の数字のまま。
@@ -201,15 +224,15 @@ final class WorkoutAddAndInputTests: XCTestCase {
     func testDeletingFirstThenLeavingRestoresNumber() {
         var field = Field(55)
         field.focus()
-        field.keyboard("5")
+        field.backspace()
         XCTAssertEqual(field.text, "")
         XCTAssertEqual(field.value, 55)
         field.leave()
         XCTAssertEqual(field.value, 55)
 
         field.focus()
-        field.keyboard("5")
-        field.keyboard("4")
+        field.backspace()
+        field.type("4")
         XCTAssertEqual(field.value, 4)
     }
 
@@ -217,8 +240,8 @@ final class WorkoutAddAndInputTests: XCTestCase {
     func testZeroFieldTakesTypedNumber() {
         var field = Field(0)
         field.focus()
-        field.keyboard("1")
-        field.keyboard("12")
+        field.type("1")
+        field.type("2")
         XCTAssertEqual(field.value, 12)
     }
 
@@ -226,11 +249,11 @@ final class WorkoutAddAndInputTests: XCTestCase {
     func testRefocusReplacesAgain() {
         var field = Field(55)
         field.focus()
-        field.keyboard("556")
+        field.type("6")
         field.leave()
         XCTAssertEqual(field.value, 6)
         field.focus()
-        field.keyboard("68")
+        field.type("8")
         XCTAssertEqual(field.value, 8)
     }
 

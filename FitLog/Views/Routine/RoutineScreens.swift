@@ -444,41 +444,18 @@ private struct RoutineTargetRow: View {
 }
 
 /// 目標セットの入力欄。文字が変わるたびに parse で読み、読めたら反映する。欄を離れたら表示を今の値に揃える。
-/// 欄を空にしたら編集開始時の値（未設定なら未設定のまま）へ戻す。最初に打った文字は元の数字を置き換える（NumericFieldEdit）。
+/// 欄を空にしたら編集開始時の値（未設定なら未設定のまま）へ戻す。カーソルのまま最初に入力した文字は元の数字を置き換え、
+/// 範囲を選んでの入力は選んだ範囲だけを置き換える（セット表と同じ NumericInputField・NumericFieldEdit）。
 private struct TargetTextField<Value: Equatable>: View {
     @Binding var value: Value
     let keyboard: UIKeyboardType
     let display: (Value) -> String
     let parse: (String) -> Value?
-    @State private var text = ""
-    @State private var edit = NumericFieldEdit<Value>()
-    @FocusState private var focused: Bool
-
-    private var inputText: String { SetInputText.withZeroPlaceholder(display(value)) }
 
     var body: some View {
-        TextField("0", text: Binding(get: { text }, set: { typed in
-            let newValue = edit.replacingOriginal(typed)
-            text = newValue
-            if let next = edit.value(for: newValue, current: value, parse: parse), next != value {
-                value = next
-            }
-        }))
-            .keyboardType(keyboard)
-            .multilineTextAlignment(.center)
-            .focused($focused)
-            .onAppear { text = inputText }
-            .onChange(of: focused) { _, isFocused in
-                if isFocused {
-                    edit.begin(value, text: inputText)
-                } else {
-                    edit.end()
-                    text = inputText
-                }
-            }
-            .onChange(of: inputText) { _, newValue in
-                if !focused { text = newValue }
-            }
+        NumericInputField(value: $value, keyboard: keyboard,
+                          display: { SetInputText.withZeroPlaceholder(display($0)) },
+                          parse: parse)
             .padding(.vertical, 6)
             .background(Theme.background, in: RoundedRectangle(cornerRadius: 8))
             .frame(maxWidth: .infinity)

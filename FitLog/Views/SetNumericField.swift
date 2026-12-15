@@ -21,87 +21,68 @@ enum SetInputText {
     }
 }
 
+/// 数字欄で起きた1回の変更。UITextField が知らせる、実際に置き換わる範囲と置き換える文字そのもの
+/// （変更前後の文字の違いから推測しない）。
+struct NumericTextChange: Equatable {
+    /// 変更前の欄の文字。
+    var text: String
+    /// 置き換わる範囲（UITextField の NSRange。UTF-16 の位置と長さ）。
+    var range: NSRange
+    /// 置き換える文字（打った文字・貼った文字。削除なら空）。
+    var replacement: String
+    /// 変更の直前に範囲を選んでいたか（全選択・一部選択）。カーソルだけなら false。
+    var hadSelection: Bool
+
+    /// 範囲を置き換えた結果（普通の入力の結果）。範囲が文字の外なら nil。
+    var replaced: String? {
+        guard let bounds = Range(range, in: text) else { return nil }
+        return text.replacingCharacters(in: bounds, with: replacement)
+    }
+}
+
 /// 数値欄1つ分の編集（セット表の SetNumericField と、ルーティンの目標セット欄で共通）。
 /// 編集を始めたときの値を覚えておき、欄を空にしたらその値へ戻す。読めた値はその場で反映し、明示の 0 は 0 として反映する。
 /// 120 → 12 → 1 → 空欄 と一文字ずつ消した途中の値は、空にした時点で元の値へ戻るので、
 /// 欄外タップ・完了・保存のどれを先に押しても残らない。読めない入力は反映しない（欄を離れたら今の値の表示に戻す）。
 ///
-/// 欄に数字が入っていても、タップして最初に打った文字は元の数字を置き換える（2026-12-16 本人要望）。
-/// 「55」の欄で「60」と打てば「5560」ではなく「60」。何も打たずに離れれば元の数字のまま。
-/// 最初の操作が削除なら欄は空になり、そのまま離れれば元の数字に戻る（上の「空欄は元の値」と同じ）。
-/// 範囲を選んで打った・貼った場合は、その結果のまま（「55」を全選択して「50」を貼れば「50」。typed(from:to:)）。
+/// 欄に数字が入っていても、タップしてカーソルのまま最初に入力すると元の数字を置き換える（2026-12-16 本人要望）。
+/// 「55」の欄で「60」と打てば「5560」ではなく「60」。カーソル位置に貼っても、貼った数字だけになる。
+/// 最初の操作がカーソル位置の削除なら欄は空になり、そのまま離れれば元の数字に戻る（上の「空欄は元の値」と同じ）。
+/// 範囲を選んでから打った・貼った・消した場合は、選んだ範囲だけを置き換える（「55」を全選択して「550」を貼れば 550、
+/// 「5」を貼れば 5）。どちらなのかは UITextField が知らせる選択範囲で決める（NumericTextChange）。
 struct NumericFieldEdit<Value: Equatable> {
     private var original: Value?
-    /// 編集を始めたときに欄に出ていた文字。
-    private var originalText: String?
     private(set) var isEditing = false
-    /// 編集を始めてから、まだ何も打っていない（次の入力で元の数字を置き換える）。
+    /// 編集を始めてから、まだ何も入力していない（次のカーソル入力で元の数字を置き換える）。
     private(set) var replacesOnInput = false
 
     /// 編集を始める（欄にフォーカスが入ったとき）。編集中に呼んでも、最初に覚えた値は変えない。
-    /// text はそのとき欄に出ている文字（0 のときは空）。
-    mutating func begin(_ current: Value, text: String? = nil) {
+    /// replacesOnFirstInput が true なら、最初のカーソル入力で元の数字を置き換える。
+    mutating func begin(_ current: Value, replacesOnFirstInput: Bool = false) {
         guard !isEditing else { return }
         original = current
-        originalText = text
-        replacesOnInput = text != nil
+        replacesOnInput = replacesOnFirstInput
         isEditing = true
     }
 
     /// 編集を終える（欄を離れたとき）。
     mutating func end() {
         original = nil
-        originalText = nil
         replacesOnInput = false
         isEditing = false
     }
 
-    /// 打った結果の文字を、欄に出す文字に直す。編集を始めて最初の入力なら、元の数字を除いて打った文字だけにする。
-    mutating func replacingOriginal(_ text: String) -> String {
-        guard replacesOnInput, let old = originalText, text != old else { return text }
+    /// 実際の変更から、欄に出す文字。範囲が文字の外なら nil（変更しない）。
+    /// - 編集を始めて最初の入力がカーソル位置（範囲を選んでいない）→ 置き換える文字だけ（削除なら空）。
+    /// - それ以外（範囲を選んでいた、または2回目以降）→ 範囲を置き換えた結果。
+    mutating func apply(_ change: NumericTextChange) -> String? {
+        guard let replaced = change.replaced else { return nil }
+        let firstCursorInput = replacesOnInput && !change.hadSelection
         replacesOnInput = false
-        return Self.typed(from: old, to: text)
+        return firstCursorInput ? change.replacement : replaced
     }
 
-    /// 編集を始めて最初の変化（old → new）のあとに、欄に残す文字。
-    /// - カーソル位置に打った・貼った（元の文字がそのまま残り、どこかに文字が加わった）→ 加わった文字だけ。
-    ///   末尾 → 先頭 → 途中の順に、元の文字が残る置き方を探す（「55」→「556」「655」「565」はどれも「6」）。
-    /// - 削除だけ（元の文字から続いた一部が消えた）→ 空。そのまま離れれば元の数字に戻る。
-    /// - それ以外は、選んだ範囲を置き換えた（全選択して貼り付け、一部を選んで打つ）→ 置き換えた結果のまま。
-    ///   「55」を全選択して「50」を貼ると「50」。前後の同じ数字（5）を消して「0」にはしない。
-    /// 欄の文字の変化しか分からないので、全選択して「元の数字＋続き」を貼った場合（「55」→「550」）は、
-    /// 末尾に「0」を打ったのと区別できない（「0」になる）。全選択して元の数字の一部を貼った場合（「55」→「5」）は
-    /// 削除と区別できず空になり、離れれば元の数字に戻る（途中の値は保存しない）。
-    static func typed(from old: String, to new: String) -> String {
-        let before = Array(old), after = Array(new)
-        if after.count > before.count, let inserted = insertion(of: before, into: after) {
-            return String(inserted)
-        }
-        if after.count < before.count, isDeletion(from: before, to: after) {
-            return ""
-        }
-        return new
-    }
-
-    /// after が before のどこか1か所に文字を加えたものなら、加わった文字。違えば nil。
-    private static func insertion(of before: [Character], into after: [Character]) -> ArraySlice<Character>? {
-        let extra = after.count - before.count
-        if Array(after.prefix(before.count)) == before { return after.suffix(extra) }
-        if Array(after.suffix(before.count)) == before { return after.prefix(extra) }
-        var head = 0
-        while head < before.count, before[head] == after[head] { head += 1 }
-        guard Array(after[(head + extra)...]) == Array(before[head...]) else { return nil }
-        return after[head..<(head + extra)]
-    }
-
-    /// after が before から続いた1か所を消したものか。
-    private static func isDeletion(from before: [Character], to after: [Character]) -> Bool {
-        var head = 0
-        while head < after.count, before[head] == after[head] { head += 1 }
-        return Array(before[(head + before.count - after.count)...]) == Array(after[head...])
-    }
-
-    /// 文字が変わったときに反映する値。nil なら値は変えない。
+    /// 欄の文字が変わったときに反映する値。nil なら値は変えない。空欄は編集開始時の値。
     /// フォーカスの通知より先に文字が届いても、その時点の値を元の値として覚える。
     mutating func value(for text: String, current: Value, parse: (String) -> Value?) -> Value? {
         begin(current)
@@ -110,45 +91,127 @@ struct NumericFieldEdit<Value: Equatable> {
     }
 }
 
-/// 入力中は文字列をそのまま保持し、0.5 などを途中で整形しない。
-/// 欄を空にしたら編集開始時の値へ戻す（NumericFieldEdit）。
+/// 数字の入力欄（セット表・ルーティンの目標セット欄で共通）。
+/// 文字の変更は UITextField から実際の範囲と文字で受け取り（NumericTextFieldView）、NumericFieldEdit の決まりで反映する。
+/// 欄を離れたら（欄外タップ・別の欄へ移る・キーボードを閉じる）表示を今の値に揃える。
+struct NumericInputField<Value: Equatable>: View {
+    @Binding var value: Value
+    let keyboard: UIKeyboardType
+    /// 欄に出す文字（0 は空にして、プレースホルダーの「0」で伝える）。
+    let display: (Value) -> String
+    let parse: (String) -> Value?
+    @State private var text = ""
+    @State private var edit = NumericFieldEdit<Value>()
+    @State private var editing = false
+
+    var body: some View {
+        NumericTextFieldView(text: $text, keyboard: keyboard,
+                             onBegin: {
+                                 editing = true
+                                 edit.begin(value, replacesOnFirstInput: true)
+                             },
+                             onEnd: {
+                                 editing = false
+                                 edit.end()
+                                 text = display(value)
+                             },
+                             onChange: { change in
+                                 guard let shown = edit.apply(change) else { return nil }
+                                 if let next = edit.value(for: shown, current: value, parse: parse), next != value {
+                                     value = next
+                                 }
+                                 return shown
+                             })
+            .onAppear { text = display(value) }
+            .onChange(of: value) { _, newValue in
+                if !editing { text = display(newValue) }
+            }
+    }
+}
+
+/// UITextField の数字欄。変更のたびに、選んでいた範囲・置き換わる範囲・置き換える文字を onChange へ渡し、
+/// 返った文字を欄に出す（UITextField 自身には書き換えさせない）。
+struct NumericTextFieldView: UIViewRepresentable {
+    @Binding var text: String
+    let keyboard: UIKeyboardType
+    let onBegin: () -> Void
+    let onEnd: () -> Void
+    /// 欄に出す文字を返す。nil なら変更しない。
+    let onChange: (NumericTextChange) -> String?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = UITextField()
+        field.delegate = context.coordinator
+        field.keyboardType = keyboard
+        field.textAlignment = .center
+        field.font = UIFontMetrics(forTextStyle: .body)
+            .scaledFont(for: .monospacedDigitSystemFont(ofSize: 17, weight: .regular))
+        field.adjustsFontForContentSizeCategory = true
+        field.textColor = Palette.text
+        field.tintColor = Palette.primary
+        field.attributedPlaceholder = NSAttributedString(string: "0", attributes: [.foregroundColor: Palette.subtext])
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.smartInsertDeleteType = .no
+        field.smartDashesType = .no
+        field.smartQuotesType = .no
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.text = text
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if field.text != text { field.text = text }
+        if field.keyboardType != keyboard { field.keyboardType = keyboard }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
+        let natural = uiView.intrinsicContentSize
+        return CGSize(width: proposal.width ?? natural.width, height: natural.height)
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: NumericTextFieldView
+
+        init(_ parent: NumericTextFieldView) { self.parent = parent }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) { parent.onBegin() }
+
+        func textFieldDidEndEditing(_ textField: UITextField) { parent.onEnd() }
+
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+                       replacementString string: String) -> Bool {
+            let selected = textField.selectedTextRange.map { !$0.isEmpty } ?? false
+            let change = NumericTextChange(text: textField.text ?? "", range: range,
+                                           replacement: string, hadSelection: selected)
+            guard let shown = parent.onChange(change) else { return false }
+            textField.text = shown
+            // カーソルは入力した文字の後ろへ（最初の入力で置き換えたときは末尾）
+            let caret = shown == change.replaced ? range.location + (string as NSString).length : (shown as NSString).length
+            if let position = textField.position(from: textField.beginningOfDocument,
+                                                 offset: min(caret, (shown as NSString).length)) {
+                textField.selectedTextRange = textField.textRange(from: position, to: position)
+            }
+            parent.text = shown
+            return false
+        }
+    }
+}
+
+/// セット表の数字欄。欄を空にしたら編集開始時の値へ戻す（NumericFieldEdit）。
 struct SetNumericField<Format: ParseableFormatStyle>: View
 where Format.FormatInput: AdditiveArithmetic, Format.FormatOutput == String {
     @Binding var value: Format.FormatInput
     let format: Format
     let keyboard: UIKeyboardType
-    @State private var draft = ""
-    @State private var edit = NumericFieldEdit<Format.FormatInput>()
-    @FocusState private var focused: Bool
-
-    private var display: String { SetInputText.value(value, formatted: format.format(value)) }
-
-    private var input: Binding<String> {
-        Binding(get: { draft }, set: { typed in
-            let text = edit.replacingOriginal(typed)
-            draft = text
-            if let next = edit.value(for: text, current: value, parse: { SetInputText.parse($0, using: format) }),
-               next != value {
-                value = next
-            }
-        })
-    }
 
     var body: some View {
-        TextField("0", text: input)
-            .keyboardType(keyboard)
-            .focused($focused)
-            .onAppear { draft = display }
-            .onChange(of: focused) { _, isFocused in
-                if isFocused {
-                    edit.begin(value, text: display)
-                } else {
-                    edit.end()
-                    draft = display
-                }
-            }
-            .onChange(of: value) { _, _ in
-                if !focused { draft = display }
-            }
+        NumericInputField(value: $value, keyboard: keyboard,
+                          display: { SetInputText.value($0, formatted: format.format($0)) },
+                          parse: { SetInputText.parse($0, using: format) })
     }
 }
