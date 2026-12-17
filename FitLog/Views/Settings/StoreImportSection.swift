@@ -1,0 +1,128 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// S22 設定の「記録の読み込み」（2026-12-17 本人決定）。
+/// バックアップから取り出した default.store（あれば default.store-wal・-shm も）を「ファイル」から選び、
+/// 中身（記録の件数・最新の日付）を見せてから、次の起動で入れ替える準備をする。
+/// 今の記録は消さずに退避する。入れ替えはアプリを開き直したときに行う（開いている間は置き換えない）。
+struct StoreImportSection: View {
+    @State private var showPicker = false
+    @State private var prepared: StoreImport.Prepared?
+    /// 確認の表示（閉じる順序に左右されないよう、prepared とは分けて持つ）
+    @State private var showConfirm = false
+    @State private var errorMessage: String?
+    @State private var staged = false
+    @State private var hasPending = StoreImport.hasPending()
+    @State private var working = false
+
+    var body: some View {
+        Section {
+            if hasPending {
+                Label("読み込みの準備ができています", systemImage: "clock.arrow.circlepath")
+                    .foregroundStyle(Theme.text)
+                Button("準備を取り消す", role: .destructive) {
+                    do {
+                        try StoreImport.cancelPending()
+                    } catch {
+                        errorMessage = "取り消せませんでした。もう一度お試しください。"
+                    }
+                    hasPending = StoreImport.hasPending()
+                }
+            }
+            Button {
+                showPicker = true
+            } label: {
+                Label(working ? "確かめています…" : "バックアップから記録を読み込む", systemImage: "square.and.arrow.down")
+            }
+            .disabled(working)
+        } header: {
+            Text("記録の読み込み")
+        } footer: {
+            Text("バックアップから取り出した default.store を選びます。default.store-wal と default.store-shm があれば、一緒に選んでください。読み込むと、今の記録は消さずに退避し、アプリを開き直したときに入れ替わります。")
+        }
+        .fileImporter(isPresented: $showPicker, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): check(urls)
+            case .failure: errorMessage = "ファイルを開けませんでした。もう一度お試しください。"
+            }
+        }
+        .alert("この記録を読み込みますか？", isPresented: $showConfirm) {
+            Button("読み込む") { stage() }
+            Button("キャンセル", role: .cancel) { discard() }
+        } message: {
+            Text(prepared.map { Self.previewText($0.preview) } ?? "")
+        }
+        .alert("準備ができました", isPresented: $staged) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("アプリを完全に終了してから開き直すと、記録が入れ替わります（アプリの切り替え画面で上へスワイプして終了します）。開き直すまで、新しい記録は付けないでください。")
+        }
+        .alert("読み込めませんでした", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func check(_ urls: [URL]) {
+        working = true
+        // 「ファイル」で選んだものは、使う間だけ読める（security-scoped）
+        let accessed = urls.filter { $0.startAccessingSecurityScopedResource() }
+        defer {
+            accessed.forEach { $0.stopAccessingSecurityScopedResource() }
+            working = false
+        }
+        do {
+            discard()
+            prepared = try StoreImport.prepare(urls)
+            showConfirm = true
+        } catch let failure as StoreImport.Failure {
+            errorMessage = Self.message(for: failure)
+        } catch {
+            errorMessage = Self.message(for: .cannotCopy)
+        }
+    }
+
+    private func stage() {
+        guard let prepared else { return }
+        do {
+            try StoreImport.stage(prepared)
+            staged = true
+        } catch {
+            errorMessage = "準備できませんでした。今の記録はそのままです。もう一度お試しください。"
+        }
+        self.prepared = nil
+        hasPending = StoreImport.hasPending()
+    }
+
+    private func discard() {
+        if let prepared {
+            try? FileManager.default.removeItem(at: prepared.folder.deletingLastPathComponent())
+        }
+        prepared = nil
+    }
+
+    static func previewText(_ preview: StoreImport.Preview) -> String {
+        var lines = ["トレーニング記録 \(preview.sessions)件（うち完了 \(preview.completedSessions)件）",
+                     "ルーティン \(preview.routines)件"]
+        if let latest = preview.latestSessionDate {
+            lines.append("最新の記録: \(latest.formatted(.dateTime.year().month().day().locale(Locale(identifier: "ja_JP"))))")
+        }
+        if !preview.hasWAL {
+            lines.append("default.store-wal が選ばれていません。バックアップにあれば一緒に選ばないと、最後のほうの記録が欠けることがあります。")
+        }
+        lines.append("読み込むと、今の記録は消さずに退避し、アプリを開き直したときにこの記録へ入れ替わります。")
+        return lines.joined(separator: "\n")
+    }
+
+    static func message(for failure: StoreImport.Failure) -> String {
+        switch failure {
+        case .noStoreFile: return "default.store が選ばれていません。default.store を選んでください。"
+        case .multipleStoreFiles: return "記録のファイルが2つ以上選ばれています。default.store（と、その -wal・-shm）だけを選んでください。"
+        case .notSQLite: return "選んだファイルは FIT LOG の記録ではありません。"
+        case .cannotOpen: return "FIT LOG の記録として開けませんでした。今の記録はそのままです。"
+        case .empty: return "トレーニング記録もルーティンも入っていません。空の記録では入れ替えません。"
+        case .cannotCopy: return "ファイルを読み込めませんでした。iCloud にある場合は、ダウンロードが終わってからもう一度お試しください。"
+        }
+    }
+}

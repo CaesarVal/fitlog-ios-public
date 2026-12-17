@@ -8,21 +8,10 @@ struct FitLogApp: App {
     let container: ModelContainer
 
     init() {
+        // 設定画面で読み込みを準備した記録があれば、ストアを開く前に入れ替える（今の記録は退避フォルダへ）
+        StoreImport.applyPendingIfNeeded()
         do {
-            container = try ModelContainer(for:
-                Exercise.self,
-                WorkoutSession.self,
-                WorkoutExercise.self,
-                WorkoutSet.self,
-                Routine.self,
-                RoutineExercise.self,
-                UserProfile.self,
-                GoalSettings.self,
-                BodyPartRestSetting.self,
-                DashboardCardSetting.self,
-                NotificationSetting.self,
-                DayPhase.self
-            )
+            container = try ModelContainer(for: Schema(FitLogSchema.models))
         } catch {
             fatalError("ModelContainer の初期化に失敗しました: \(error)")
         }

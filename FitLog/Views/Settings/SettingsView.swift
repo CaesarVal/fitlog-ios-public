@@ -4,6 +4,7 @@ import SwiftData
 /// S22 設定（SPEC.md §3 S22【確】）。マイページ右上のギアから開く。
 /// 一般設定: 通知設定（S23）／ホームのダッシュボード設定（S24）／部位ごとの休息期間設定（S21）。
 /// 休息期間設定へは、ホームの部位カードのギアからも入れる（導線2か所）。
+/// その下に「記録の読み込み」（バックアップの default.store から。StoreImportSection）。
 struct SettingsView: View {
     var body: some View {
         List {
@@ -18,6 +19,7 @@ struct SettingsView: View {
                     Label("部位ごとの休息期間設定", systemImage: "figure.cooldown")
                 }
             }
+            StoreImportSection()
         }
         .themedListBackground()
         .background(Theme.background)
