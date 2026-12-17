@@ -41,8 +41,8 @@ final class WorkoutLiveActivity: RestCountdownLiveDisplaying {
         self.now = now
     }
 
-    /// 表示する中身。休憩が終わっていれば休憩は載せない。
-    static func contentState(snapshot: WorkoutLiveSnapshot, restStartsAt: Date?, restEndsAt: Date?,
+    /// 表示する中身。休憩が終わっていれば休憩は載せない（値だけで決まるので、どのスレッドからでも呼べる）。
+    nonisolated static func contentState(snapshot: WorkoutLiveSnapshot, restStartsAt: Date?, restEndsAt: Date?,
                              now: Date) -> WorkoutActivityAttributes.ContentState {
         let resting = restEndsAt.map { $0 > now } ?? false
         return WorkoutActivityAttributes.ContentState(
