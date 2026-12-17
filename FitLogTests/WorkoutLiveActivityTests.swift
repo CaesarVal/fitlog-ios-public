@@ -127,7 +127,7 @@ final class WorkoutLiveActivityTests: XCTestCase {
     @MainActor
     func testRestEndDateFollowsRestTimer() {
         var now = start
-        let live = WorkoutLiveActivity(now: { now })
+        let live = WorkoutLiveActivity(now: { now }, defaults: isolatedDefaults())
         live.show(snapshot())
         live.setEndDate(start.addingTimeInterval(90))
         XCTAssertEqual(live.restStartsAt, start)
@@ -142,7 +142,7 @@ final class WorkoutLiveActivityTests: XCTestCase {
     @MainActor
     func testEndOnlyForSameWorkout() {
         let id = UUID()
-        let live = WorkoutLiveActivity(now: { self.start })
+        let live = WorkoutLiveActivity(now: { self.start }, defaults: isolatedDefaults())
         live.show(snapshot(id))
         live.setEndDate(start.addingTimeInterval(60))
         live.end(sessionId: UUID())
@@ -156,12 +156,112 @@ final class WorkoutLiveActivityTests: XCTestCase {
     @MainActor
     func testForegroundSyncDropsEndedRest() {
         var now = start
-        let live = WorkoutLiveActivity(now: { now })
+        let live = WorkoutLiveActivity(now: { now }, defaults: isolatedDefaults())
         live.show(snapshot())
         live.setEndDate(start.addingTimeInterval(60))
         now = start.addingTimeInterval(120)
         live.syncOnForeground(nil)
         XCTAssertNil(live.snapshot)
         XCTAssertNil(live.restEndsAt)
+    }
+
+    // MARK: - 本人が消した表示（2026-12-18 レビュー修正）
+
+    private func isolatedDefaults() -> UserDefaults {
+        let name = "WorkoutLiveActivityTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    /// 表示があれば書き換え、なければ前面のときだけ出す。
+    func testDecideUpdatesOrRequests() {
+        let id = UUID()
+        let fresh = LiveActivityMemory()
+        XCTAssertEqual(WorkoutLiveActivity.decide(sessionId: id, hasLive: true, hasDismissed: false, appActive: false,
+                                                  memory: fresh).0, .update)
+        XCTAssertEqual(WorkoutLiveActivity.decide(sessionId: id, hasLive: false, hasDismissed: false, appActive: true,
+                                                  memory: fresh).0, .request)
+        XCTAssertEqual(WorkoutLiveActivity.decide(sessionId: id, hasLive: false, hasDismissed: false, appActive: false,
+                                                  memory: fresh).0, .none)
+    }
+
+    /// 出した表示が一覧から消えた（本人が消した）ら、同じトレーニングの間は出し直さない。
+    func testDismissedActivityMissingFromListIsNotRequestedAgain() {
+        let id = UUID()
+        var memory = LiveActivityMemory(shown: id)
+        let first = WorkoutLiveActivity.decide(sessionId: id, hasLive: false, hasDismissed: false, appActive: true,
+                                               memory: memory)
+        XCTAssertEqual(first.0, .none)
+        XCTAssertEqual(first.1.dismissed, [id])
+        memory = first.1
+        // 前面に戻る・セットを付けるなど、何度書き換えても出し直さない
+        for _ in 0..<3 {
+            let again = WorkoutLiveActivity.decide(sessionId: id, hasLive: false, hasDismissed: false, appActive: true,
+                                                   memory: memory)
+            XCTAssertEqual(again.0, .none)
+            memory = again.1
+        }
+    }
+
+    /// 一覧に「消された」表示が残っているときも出し直さない。
+    func testDismissedStateIsRemembered() {
+        let id = UUID()
+        let result = WorkoutLiveActivity.decide(sessionId: id, hasLive: false, hasDismissed: true, appActive: true,
+                                                memory: LiveActivityMemory())
+        XCTAssertEqual(result.0, .none)
+        XCTAssertEqual(WorkoutLiveActivity.decide(sessionId: id, hasLive: false, hasDismissed: false, appActive: true,
+                                                  memory: result.1).0, .none)
+    }
+
+    /// 別のトレーニングを始めたら出す（前のトレーニングで消したことは持ち越さない）。
+    func testNewWorkoutIsShownAfterDismissingPrevious() {
+        let old = UUID()
+        let next = UUID()
+        let result = WorkoutLiveActivity.decide(sessionId: next, hasLive: false, hasDismissed: false, appActive: true,
+                                                memory: LiveActivityMemory(shown: nil, dismissed: [old]))
+        XCTAssertEqual(result.0, .request)
+        XCTAssertTrue(result.1.dismissed.isEmpty)
+    }
+
+    /// 消したことは再起動しても覚えている。トレーニングを終えたら忘れる。
+    @MainActor
+    func testDismissalSurvivesRelaunchAndIsClearedOnEnd() {
+        let defaults = isolatedDefaults()
+        let id = UUID()
+        LiveActivityMemory(shown: nil, dismissed: [id]).save(to: defaults)
+        let relaunched = WorkoutLiveActivity(now: { self.start }, defaults: defaults)
+        XCTAssertEqual(relaunched.memory.dismissed, [id])
+        XCTAssertEqual(WorkoutLiveActivity.decide(sessionId: id, hasLive: false, hasDismissed: false, appActive: true,
+                                                  memory: relaunched.memory).0, .none)
+        relaunched.show(snapshot(id))
+        relaunched.end(sessionId: id)
+        XCTAssertTrue(relaunched.memory.dismissed.isEmpty)
+        XCTAssertTrue(LiveActivityMemory.load(from: defaults).dismissed.isEmpty)
+    }
+
+    // MARK: - 休憩の期限（2026-12-18 レビュー修正）
+
+    /// 休憩中は休憩の終了時刻を表示の期限にする。休憩中でなければ期限なし。
+    func testStaleDateIsRestEnd() {
+        let now = start.addingTimeInterval(300)
+        let resting = WorkoutLiveActivity.contentState(snapshot: snapshot(), restStartsAt: now,
+                                                       restEndsAt: now.addingTimeInterval(90), now: now)
+        XCTAssertEqual(WorkoutLiveActivity.staleDate(for: resting), now.addingTimeInterval(90))
+        let none = WorkoutLiveActivity.contentState(snapshot: snapshot(), restStartsAt: nil, restEndsAt: nil, now: now)
+        XCTAssertNil(WorkoutLiveActivity.staleDate(for: none))
+    }
+
+    /// アプリが裏で止まり休憩の終わりを書き換えられなくても、表示は時刻と期限で休憩を外す。
+    func testVisibleRestRangeSwitchesOffAtRestEnd() {
+        let now = start.addingTimeInterval(300)
+        let state = WorkoutLiveActivity.contentState(snapshot: snapshot(), restStartsAt: now,
+                                                     restEndsAt: now.addingTimeInterval(90), now: now)
+        XCTAssertEqual(state.visibleRestRange(isStale: false, now: now.addingTimeInterval(30)),
+                       now...now.addingTimeInterval(90))
+        XCTAssertNil(state.visibleRestRange(isStale: false, now: now.addingTimeInterval(90)))
+        XCTAssertNil(state.visibleRestRange(isStale: true, now: now.addingTimeInterval(30)))
+        let none = WorkoutLiveActivity.contentState(snapshot: snapshot(), restStartsAt: nil, restEndsAt: nil, now: now)
+        XCTAssertNil(none.visibleRestRange(isStale: false, now: now))
     }
 }
