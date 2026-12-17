@@ -6,10 +6,16 @@ import UserNotifications
 struct FitLogApp: App {
     @Environment(\.scenePhase) private var scenePhase
     let container: ModelContainer
+    /// 起動時の記録の入れ替えの結果（入れ替えた・入れ替えられなかったときに知らせる）
+    private let importResult: StoreImport.ApplyResult
+    @State private var showImportNotice: Bool
 
     init() {
-        // 設定画面で読み込みを準備した記録があれば、ストアを開く前に入れ替える（今の記録は退避フォルダへ）
-        StoreImport.applyPendingIfNeeded()
+        // 設定画面で読み込みを準備した記録があれば、ストアを開く前に入れ替える（今の記録は退避フォルダへ）。
+        // 前回の入れ替えが途中で止まっていた・開けなかったときは元の記録に戻し、自動ではやり直さない
+        let result = StoreImport.applyPendingIfNeeded()
+        importResult = result
+        _showImportNotice = State(initialValue: StoreImportSection.launchNotice(result) != nil)
         do {
             container = try ModelContainer(for: Schema(FitLogSchema.models))
         } catch {
@@ -41,6 +47,11 @@ struct FitLogApp: App {
                             // 実施中のトレーニングを読めなかったときは、表示をそのままにする
                         }
                     }
+                }
+                .alert(StoreImportSection.launchNotice(importResult)?.title ?? "", isPresented: $showImportNotice) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(StoreImportSection.launchNotice(importResult)?.message ?? "")
                 }
         }
         .modelContainer(container)

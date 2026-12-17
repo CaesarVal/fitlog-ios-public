@@ -13,10 +13,36 @@ struct StoreImportSection: View {
     @State private var errorMessage: String?
     @State private var staged = false
     @State private var hasPending = StoreImport.hasPending()
+    /// 前回入れ替えられなかった記録があれば、その理由（本人が「もう一度」か「取りやめる」を選ぶまで残す）
+    @State private var heldFailure = StoreImport.heldFailure()
     @State private var working = false
 
     var body: some View {
         Section {
+            if let heldFailure, !hasPending {
+                Label("前回の読み込みは入れ替えられませんでした", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Theme.text)
+                Text(Self.reasonText(heldFailure) + "今の記録はそのままです。")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.subtext)
+                Button("もう一度読み込む") {
+                    do {
+                        try StoreImport.retryHeld()
+                        staged = true
+                    } catch {
+                        errorMessage = "準備できませんでした。今の記録はそのままです。もう一度お試しください。"
+                    }
+                    refresh()
+                }
+                Button("読み込みを取りやめる", role: .destructive) {
+                    do {
+                        try StoreImport.discardHeld()
+                    } catch {
+                        errorMessage = "取りやめられませんでした。もう一度お試しください。"
+                    }
+                    refresh()
+                }
+            }
             if hasPending {
                 Label("読み込みの準備ができています", systemImage: "clock.arrow.circlepath")
                     .foregroundStyle(Theme.text)
@@ -26,7 +52,7 @@ struct StoreImportSection: View {
                     } catch {
                         errorMessage = "取り消せませんでした。もう一度お試しください。"
                     }
-                    hasPending = StoreImport.hasPending()
+                    refresh()
                 }
             }
             Button {
@@ -92,7 +118,12 @@ struct StoreImportSection: View {
             errorMessage = "準備できませんでした。今の記録はそのままです。もう一度お試しください。"
         }
         self.prepared = nil
+        refresh()
+    }
+
+    private func refresh() {
         hasPending = StoreImport.hasPending()
+        heldFailure = StoreImport.heldFailure()
     }
 
     private func discard() {
@@ -113,6 +144,28 @@ struct StoreImportSection: View {
         }
         lines.append("読み込むと、今の記録は消さずに退避し、アプリを開き直したときにこの記録へ入れ替わります。")
         return lines.joined(separator: "\n")
+    }
+
+    /// 入れ替えられなかった理由の一文。
+    static func reasonText(_ failure: StoreImport.ApplyFailure) -> String {
+        switch failure {
+        case .cannotMove: return "ファイルを移せなかったので、元の記録に戻しました。"
+        case .cannotOpen: return "読み込む記録を開けなかったので、元の記録に戻しました。"
+        case .interrupted: return "前回の入れ替えが途中で止まっていたので、元の記録に戻しました。"
+        }
+    }
+
+    /// 起動時の入れ替えの結果を知らせる文（何もしなかったときは nil）。
+    static func launchNotice(_ result: StoreImport.ApplyResult) -> (title: String, message: String)? {
+        switch result {
+        case .nothing:
+            return nil
+        case .applied:
+            return ("記録を読み込みました", "前の記録は消さずに退避しています。")
+        case .failed(let failure):
+            return ("記録を入れ替えられませんでした",
+                    reasonText(failure) + "今の記録はそのままです。設定の「記録の読み込み」で、もう一度読み込むか、取りやめるかを選べます。")
+        }
     }
 
     static func message(for failure: StoreImport.Failure) -> String {
