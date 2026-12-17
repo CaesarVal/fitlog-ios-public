@@ -52,6 +52,7 @@ struct SessionEditorView: View {
                                 }
                             },
                             onCompleteSet: { startRest(for: item, in: session) },
+                            onSetsChanged: { syncLiveActivity(session) },
                             onSaveFailed: { saveError = $0 }
                         )
                     }
@@ -83,6 +84,7 @@ struct SessionEditorView: View {
                     saveError = "記録を削除できませんでした。もう一度お試しください。"
                     return
                 }
+                WorkoutLiveActivity.shared.end(sessionId: sessionId)
                 showRestPanel = false
                 navigator.pop()
             }
@@ -104,6 +106,9 @@ struct SessionEditorView: View {
             Text("同時に2つのトレーニングは開始できません。実施中の記録を終えてから開始してください。")
         }
         .onAppear(perform: loadRestSettings)
+        // ロック画面のトレーニング表示（実施中だけ）。画面を開いたとき・種目が増減したときに合わせる
+        .onAppear { syncLiveActivity(session) }
+        .onChange(of: allItems.map(\.id)) { syncLiveActivity(session) }
         .sheet(isPresented: $showRestPanel) {
             RestTimerPanel(controller: rest, sessionId: session.id)
                 .presentationDetents([.medium, .large])
@@ -114,6 +119,14 @@ struct SessionEditorView: View {
     private func loadRestSettings() {
         rest.apply(settings: (try? store.restTimerSettings()) ?? .unreadable,
                    notificationsEnabled: store.restTimerNotificationEnabled())
+    }
+
+    /// ロック画面・Dynamic Island のトレーニング表示を、今の記録に合わせる（実施中のときだけ。2026-12-18）。
+    /// 開始前・終了済みの記録を開いても、実施中のトレーニングの表示は変えない。
+    private func syncLiveActivity(_ session: WorkoutSession) {
+        guard session.status == .inProgress,
+              let snapshot = try? store.liveSnapshot(for: session) else { return }
+        WorkoutLiveActivity.shared.show(snapshot)
     }
 
     /// セットを完了したら休憩を始め、終わる時刻に通知とアラーム音を予約する（SPEC.md §8、S23）。
@@ -163,7 +176,8 @@ struct SessionEditorView: View {
             Button {
                 switch store.startAndSave(session) {
                 case .started:
-                    break
+                    // トレーニングを開始したら、ロック画面に表示を出す
+                    syncLiveActivity(session)
                 case .failed:
                     saveError = "入力はそのままです。もう一度「トレーニングを開始する」を押してください。"
                 case .otherActive(let id):
@@ -190,6 +204,8 @@ struct SessionEditorView: View {
                         return
                     }
                     rest.stop(ifSessionId: session.id)
+                    // 終了したら、ロック画面の表示を消す
+                    WorkoutLiveActivity.shared.end(sessionId: session.id)
                     showRestPanel = false
                     navigator.showDetail(sessionId: session.id)
                 }
@@ -279,6 +295,8 @@ private struct WorkoutExerciseBlock: View {
     @Bindable var item: WorkoutExercise
     let onDelete: () -> Void
     let onCompleteSet: () -> Void
+    /// セットの完了・追加・削除のあと（ロック画面の表示を書き換える）
+    let onSetsChanged: () -> Void
     let onSaveFailed: (String) -> Void
     @Environment(\.modelContext) private var modelContext
     @Query private var sets: [WorkoutSet]
@@ -291,8 +309,9 @@ private struct WorkoutExerciseBlock: View {
     @State private var previousMemo: String?
 
     init(item: WorkoutExercise, onDelete: @escaping () -> Void, onCompleteSet: @escaping () -> Void,
-         onSaveFailed: @escaping (String) -> Void) {
+         onSetsChanged: @escaping () -> Void, onSaveFailed: @escaping (String) -> Void) {
         self.onSaveFailed = onSaveFailed
+        self.onSetsChanged = onSetsChanged
         self.item = item
         self.onDelete = onDelete
         self.onCompleteSet = onCompleteSet
@@ -324,10 +343,12 @@ private struct WorkoutExerciseBlock: View {
                     .font(.caption.bold())
                     .tint(Theme.primary)
             }
-            SetTable(sets: sets, recordType: recordType, onCompleteSet: onCompleteSet)
+            SetTable(sets: sets, recordType: recordType, onCompleteSet: onCompleteSet, onSetsChanged: onSetsChanged)
             HStack(spacing: 12) {
                 Button {
-                    if !store.removeLastSetAndSave(from: item) {
+                    if store.removeLastSetAndSave(from: item) {
+                        onSetsChanged()
+                    } else {
                         onSaveFailed("セットを削除できませんでした。入力はそのままです。もう一度お試しください。")
                     }
                 } label: {
@@ -338,7 +359,9 @@ private struct WorkoutExerciseBlock: View {
                 }
                 .disabled(sets.count <= 1)
                 Button {
-                    if !store.addSetAndSave(to: item) {
+                    if store.addSetAndSave(to: item) {
+                        onSetsChanged()
+                    } else {
                         onSaveFailed("セットを追加できませんでした。入力はそのままです。もう一度お試しください。")
                     }
                 } label: {
@@ -425,6 +448,7 @@ private struct SetTable: View {
     let sets: [WorkoutSet]
     let recordType: RecordType
     let onCompleteSet: () -> Void
+    let onSetsChanged: () -> Void
 
     var body: some View {
         VStack(spacing: 6) {
@@ -437,7 +461,8 @@ private struct SetTable: View {
             .font(.caption)
             .foregroundStyle(Theme.subtext)
             ForEach(Array(sets.enumerated()), id: \.element.id) { index, set in
-                SetRow(number: index + 1, set: set, recordType: recordType, onCompleteSet: onCompleteSet)
+                SetRow(number: index + 1, set: set, recordType: recordType, onCompleteSet: onCompleteSet,
+                       onSetsChanged: onSetsChanged)
             }
         }
     }
@@ -461,6 +486,7 @@ private struct SetRow: View {
     @Bindable var set: WorkoutSet
     let recordType: RecordType
     let onCompleteSet: () -> Void
+    let onSetsChanged: () -> Void
     @State private var showDurationWheel = false
 
     var body: some View {
@@ -481,6 +507,7 @@ private struct SetRow: View {
             }
             Button {
                 set.setCompleted(!set.isCompleted)
+                onSetsChanged()
                 if set.isCompleted { onCompleteSet() }
             } label: {
                 Image(systemName: set.isCompleted ? "checkmark.circle.fill" : "circle")

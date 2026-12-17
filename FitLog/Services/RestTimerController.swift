@@ -263,7 +263,7 @@ final class RestTimerController {
          liveActivity: (any RestCountdownLiveDisplaying)? = nil, now: @escaping () -> Date = Date.init) {
         self.notifier = notifier ?? .shared
         self.alarm = alarm ?? .shared
-        self.liveActivity = liveActivity ?? RestCountdownLiveActivity.shared
+        self.liveActivity = liveActivity ?? WorkoutLiveActivity.shared
         self.now = now
     }
 

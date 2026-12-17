@@ -32,7 +32,14 @@ struct FitLogApp: App {
             ContentView()
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active {
-                        RestCountdownLiveActivity.shared.clearExpiredOnForeground()
+                        // ロック画面のトレーニング表示を、記録にある実施中のトレーニングに合わせる
+                        // （再起動で残った古い表示や、裏で終わった休憩を片づける）。読めなければ触らない
+                        do {
+                            let snapshot = try WorkoutStore(context: container.mainContext).activeLiveSnapshot()
+                            WorkoutLiveActivity.shared.syncOnForeground(snapshot)
+                        } catch {
+                            // 実施中のトレーニングを読めなかったときは、表示をそのままにする
+                        }
                     }
                 }
         }
