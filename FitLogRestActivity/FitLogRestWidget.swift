@@ -37,7 +37,7 @@ struct FitLogRestWidget: Widget {
                         Text(context.state.progressText)
                             .font(.caption)
                         Spacer()
-                        if let rest = context.state.restRange {
+                        if let rest = visibleRest(context) {
                             Label {
                                 restCountdown(rest)
                             } icon: {
@@ -48,11 +48,11 @@ struct FitLogRestWidget: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: context.state.restRange == nil ? "dumbbell" : "timer")
-                    .accessibilityLabel(context.state.restRange == nil ? "トレーニング中" : "休憩中")
+                Image(systemName: visibleRest(context) == nil ? "dumbbell" : "timer")
+                    .accessibilityLabel(visibleRest(context) == nil ? "トレーニング中" : "休憩中")
             } compactTrailing: {
                 Group {
-                    if let rest = context.state.restRange {
+                    if let rest = visibleRest(context) {
                         restCountdown(rest)
                     } else {
                         elapsed(context)
@@ -62,7 +62,7 @@ struct FitLogRestWidget: Widget {
                 .frame(maxWidth: 52, alignment: .trailing)
             } minimal: {
                 Group {
-                    if let rest = context.state.restRange {
+                    if let rest = visibleRest(context) {
                         restCountdown(rest)
                     } else {
                         Image(systemName: "dumbbell")
@@ -91,7 +91,7 @@ struct FitLogRestWidget: Widget {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                if let rest = context.state.restRange {
+                if let rest = visibleRest(context) {
                     Text("休憩")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -115,6 +115,11 @@ struct FitLogRestWidget: Widget {
         }
     }
 
+    /// 表示に出す休憩の範囲（休憩中だけ。休憩の終了時刻を表示の期限にしてあるので、終われば外れる）。
+    private func visibleRest(_ context: ActivityViewContext<WorkoutActivityAttributes>) -> ClosedRange<Date>? {
+        context.state.visibleRestRange(isStale: context.isStale, now: Date())
+    }
+
     /// 経過時間（開始時刻から数え上げる）。
     private func elapsed(_ context: ActivityViewContext<WorkoutActivityAttributes>) -> some View {
         Text(context.attributes.startedAt, style: .timer)
@@ -124,7 +129,7 @@ struct FitLogRestWidget: Widget {
             .multilineTextAlignment(.trailing)
     }
 
-    /// 休憩の残り（休憩タイマーと同じ終了時刻まで数え下げる。終わったら 0:00 で止まる）。
+    /// 休憩の残り（休憩タイマーと同じ終了時刻まで数え下げる。終わったら休憩の表示ごと外れる）。
     private func restCountdown(_ range: ClosedRange<Date>) -> some View {
         Text(timerInterval: range, countsDown: true, showsHours: false)
             .monospacedDigit()

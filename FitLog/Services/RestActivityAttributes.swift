@@ -30,6 +30,13 @@ struct WorkoutActivityAttributes: ActivityAttributes {
             return restStartsAt...max(restStartsAt, restEndsAt)
         }
 
+        /// 表示に出す休憩の範囲。休憩の終了時刻を過ぎた・表示の期限を過ぎた（isStale）ときは出さない。
+        /// アプリが裏で止まって休憩の終わりを書き換えられなくても、休憩中だけ残り時間を出すため。
+        func visibleRestRange(isStale: Bool, now: Date) -> ClosedRange<Date>? {
+            guard !isStale, let range = restRange, range.upperBound > now else { return nil }
+            return range
+        }
+
         /// 「セット 2/4・種目 1/3」のような行。
         var progressText: String {
             guard exerciseCount > 0 else { return "種目がありません" }

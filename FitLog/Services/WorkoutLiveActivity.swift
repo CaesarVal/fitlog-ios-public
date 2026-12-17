@@ -19,11 +19,41 @@ struct WorkoutLiveSnapshot: Equatable {
     let totalSets: Int
 }
 
+/// 本人がロック画面から消したトレーニングを覚えておく（同じトレーニングの間は出し直さない。再起動しても覚えている）。
+struct LiveActivityMemory: Codable, Equatable {
+    /// 表示を出したトレーニング（表示が見当たらなくなったら、本人が消したとみなす）
+    var shown: UUID?
+    /// 本人が表示を消したトレーニング
+    var dismissed: Set<UUID> = []
+
+    private static let key = "workoutLiveActivityMemory"
+
+    static func load(from defaults: UserDefaults) -> LiveActivityMemory {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(LiveActivityMemory.self, from: $0) } ?? LiveActivityMemory()
+    }
+
+    func save(to defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+    }
+}
+
+/// 表示をどうするか（今ある表示と、覚えていることから決める）。
+enum LiveActivityAction: Equatable {
+    /// 今ある表示を書き換える
+    case update
+    /// 新しく出す
+    case request
+    /// 何もしない（本人が消した・アプリが裏にいる）
+    case none
+}
+
 /// トレーニング中のライブアクティビティを出し入れする（2026-12-18 本人要望）。
 /// - トレーニングを開始したら出し、終了・削除したら消す。種目やセットが変わったら書き換える
 /// - 休憩タイマーの終了時刻を同じ表示に載せる（休憩タイマーと同じ終了時刻。表示を2つにしない）
 /// - 経過時間と休憩の残りはシステムが数える。定期的な更新やプッシュのサーバーは使わない
 /// - ActivityKit の表示は、アプリが前面にあるときだけ新しく出せる。断られても記録やタイマーは止めない
+/// - 本人が消した表示は、同じトレーニングの間は出し直さない（消した表示が一覧から消えたあとも）
+/// - 休憩の終了時刻を表示の期限（staleDate）にし、アプリが裏で止まっていても休憩が終われば休憩の表示を外す
 @MainActor
 final class WorkoutLiveActivity: RestCountdownLiveDisplaying {
     static let shared = WorkoutLiveActivity()
@@ -36,9 +66,45 @@ final class WorkoutLiveActivity: RestCountdownLiveDisplaying {
     private var restExpiration: Task<Void, Never>?
     private var revision = 0
     private let now: () -> Date
+    private let defaults: UserDefaults
+    private(set) var memory: LiveActivityMemory
 
-    init(now: @escaping () -> Date = Date.init) {
+    init(now: @escaping () -> Date = Date.init, defaults: UserDefaults = .standard) {
         self.now = now
+        self.defaults = defaults
+        self.memory = LiveActivityMemory.load(from: defaults)
+    }
+
+    /// 表示をどうするか決め、覚えることを更新する（値だけで決まる）。
+    /// 出したはずの表示が見当たらないときは、本人が消したとみなして、同じトレーニングの間は出し直さない。
+    nonisolated static func decide(sessionId: UUID, hasLive: Bool, hasDismissed: Bool, appActive: Bool,
+                                   memory: LiveActivityMemory) -> (LiveActivityAction, LiveActivityMemory) {
+        var memory = memory
+        // ほかのトレーニングの覚えは要らない
+        memory.dismissed = memory.dismissed.filter { $0 == sessionId }
+        if memory.shown != nil && memory.shown != sessionId { memory.shown = nil }
+        if hasLive {
+            memory.shown = sessionId
+            memory.dismissed.remove(sessionId)
+            return (.update, memory)
+        }
+        if hasDismissed || memory.dismissed.contains(sessionId) || memory.shown == sessionId {
+            memory.dismissed.insert(sessionId)
+            memory.shown = nil
+            return (.none, memory)
+        }
+        return (appActive ? .request : .none, memory)
+    }
+
+    /// 表示の期限。休憩中は休憩の終了時刻（過ぎたら表示側で休憩を外す）。休憩中でなければ期限なし。
+    nonisolated static func staleDate(for state: WorkoutActivityAttributes.ContentState) -> Date? {
+        state.restEndsAt
+    }
+
+    private func remember(_ memory: LiveActivityMemory) {
+        guard memory != self.memory else { return }
+        self.memory = memory
+        memory.save(to: defaults)
     }
 
     /// 表示する中身。休憩が終わっていれば休憩は載せない（値だけで決まるので、どのスレッドからでも呼べる）。
@@ -66,6 +132,10 @@ final class WorkoutLiveActivity: RestCountdownLiveDisplaying {
     /// トレーニングを終えた・削除したときに消す。ほかのトレーニングの表示は消さない。
     func end(sessionId: UUID) {
         if let current = snapshot?.sessionId, current != sessionId { return }
+        var memory = self.memory
+        memory.dismissed.remove(sessionId)
+        if memory.shown == sessionId { memory.shown = nil }
+        remember(memory)
         snapshot = nil
         restStartsAt = nil
         restEndsAt = nil
@@ -127,24 +197,39 @@ final class WorkoutLiveActivity: RestCountdownLiveDisplaying {
         }
         guard let snapshot, ActivityAuthorizationInfo().areActivitiesEnabled else {
             for activity in Live.activities { await activity.end(nil, dismissalPolicy: .immediate) }
+            // こちらで消した表示は、本人が消したものと取り違えない
+            var memory = self.memory
+            memory.shown = nil
+            remember(memory)
             return
         }
         let state = Self.contentState(snapshot: snapshot, restStartsAt: restStartsAt, restEndsAt: restEndsAt, now: now())
-        let content = ActivityContent(state: state, staleDate: nil)
+        let content = ActivityContent(state: state, staleDate: Self.staleDate(for: state))
         let all = Live.activities
         for other in all where other.attributes.sessionId != snapshot.sessionId {
             await other.end(nil, dismissalPolicy: .immediate)
         }
         let mine = all.filter { $0.attributes.sessionId == snapshot.sessionId }
         let live = mine.filter { $0.activityState == .active || $0.activityState == .stale }
-        if let current = live.first {
-            await current.update(content)
+        let (action, memory) = Self.decide(sessionId: snapshot.sessionId, hasLive: !live.isEmpty,
+                                           hasDismissed: mine.contains { $0.activityState == .dismissed },
+                                           appActive: UIApplication.shared.applicationState == .active,
+                                           memory: self.memory)
+        remember(memory)
+        switch action {
+        case .update:
+            await live[0].update(content)
             for extra in live.dropFirst() { await extra.end(nil, dismissalPolicy: .immediate) }
-        } else if mine.contains(where: { $0.activityState == .dismissed }) {
-            // 本人がロック画面から消した表示は、出し直さない
-        } else if UIApplication.shared.applicationState == .active {
+        case .request:
             let attributes = WorkoutActivityAttributes(sessionId: snapshot.sessionId, startedAt: snapshot.startedAt)
-            _ = try? Live.request(attributes: attributes, content: content, pushType: nil)
+            if (try? Live.request(attributes: attributes, content: content, pushType: nil)) != nil {
+                var shown = self.memory
+                shown.shown = snapshot.sessionId
+                remember(shown)
+            }
+        case .none:
+            // 本人がロック画面から消した表示は、同じトレーニングの間は出し直さない
+            break
         }
     }
 }

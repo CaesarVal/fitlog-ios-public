@@ -122,7 +122,7 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(read(current), "current")
 
         let now = Date(timeIntervalSince1970: 1_766_000_000)
-        guard case .applied(let backup) = StoreImport.applyPendingIfNeeded(storeURL: current, now: now) else {
+        guard case .applied(let backup) = StoreImport.applyPendingIfNeeded(storeURL: current, now: now, open: { _ in }) else {
             return XCTFail("入れ替わっていない")
         }
         XCTAssertEqual(read(current), "imported")
@@ -133,7 +133,7 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(read(backup.appending(path: "default.store-shm")), "current-shm")
         XCTAssertFalse(StoreImport.hasPending(storeURL: current))
         // 2回目の起動では何もしない
-        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current), .nothing)
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .nothing)
     }
 
     /// 準備を取り消せば、次の起動で入れ替えない。
