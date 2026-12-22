@@ -3,48 +3,61 @@ import SwiftUI
 import WidgetKit
 
 /// トレーニング中のライブアクティビティ（ロック画面・Dynamic Island。2026-12-18 本人要望）。
-/// 今の種目・セット数・種目の進み・経過時間を出し、休憩中は休憩の残り時間も出す。
+/// ふだんは今の種目・セット数・種目の進み・経過時間を出し、休憩中は休憩タイマーの表示に切り替える
+/// （2026-12-22 本人要望。以前の休憩だけの表示と同じ見た目）。休憩が終わればトレーニングの表示に戻る。
 /// 経過時間と休憩の残りはシステムが数える（アプリが裏にいても進む）。
 @main
 struct FitLogRestWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
-            lockScreen(context)
-                .padding(16)
+            Group {
+                if let rest = visibleRest(context) {
+                    restLockScreen(rest)
+                } else {
+                    workoutLockScreen(context)
+                }
+            }
+            .padding(16)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label("トレーニング中", systemImage: "dumbbell")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(context.state.exerciseName ?? "FIT LOG")
+                    if visibleRest(context) != nil {
+                        Label("休憩", systemImage: "timer")
                             .font(.headline)
-                            .lineLimit(1)
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("トレーニング中", systemImage: "dumbbell")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(context.state.exerciseName ?? "FIT LOG")
+                                .font(.headline)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text("経過")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        elapsed(context)
-                            .font(.title3.bold())
+                    if let rest = visibleRest(context) {
+                        restCountdown(rest)
+                            .font(.title2.bold())
+                            .frame(width: 92, alignment: .trailing)
+                    } else {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text("経過")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            elapsed(context)
+                                .font(.title3.bold())
+                        }
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack {
+                    if visibleRest(context) != nil {
+                        Text("トレーニングの休憩中")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
                         Text(context.state.progressText)
                             .font(.caption)
-                        Spacer()
-                        if let rest = visibleRest(context) {
-                            Label {
-                                restCountdown(rest)
-                            } icon: {
-                                Image(systemName: "timer")
-                            }
-                            .font(.caption.bold())
-                        }
                     }
                 }
             } compactLeading: {
@@ -74,7 +87,27 @@ struct FitLogRestWidget: Widget {
         }
     }
 
-    private func lockScreen(_ context: ActivityViewContext<WorkoutActivityAttributes>) -> some View {
+    /// 休憩中のロック画面（以前の休憩タイマーの表示と同じ）。
+    private func restLockScreen(_ rest: ClosedRange<Date>) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "timer")
+                .font(.title2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("FIT LOG")
+                    .font(.caption)
+                Text("休憩タイマー")
+                    .font(.headline)
+            }
+            Spacer()
+            restCountdown(rest)
+                .font(.title2.bold())
+                .frame(width: 90, alignment: .trailing)
+        }
+    }
+
+    /// 休憩していないときのロック画面（今の種目・セット・経過時間）。
+    private func workoutLockScreen(_ context: ActivityViewContext<WorkoutActivityAttributes>) -> some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: "dumbbell")
                 .font(.title2)
@@ -91,25 +124,11 @@ struct FitLogRestWidget: Widget {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                if let rest = visibleRest(context) {
-                    Text("休憩")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    restCountdown(rest)
-                        .font(.title2.bold())
-                    HStack(spacing: 4) {
-                        Text("経過")
-                        elapsed(context)
-                    }
+                Text("経過")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                } else {
-                    Text("経過")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    elapsed(context)
-                        .font(.title2.bold())
-                }
+                elapsed(context)
+                    .font(.title2.bold())
             }
             .frame(minWidth: 90, alignment: .trailing)
         }

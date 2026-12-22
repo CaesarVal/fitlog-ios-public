@@ -2,7 +2,7 @@ import ActivityKit
 import Foundation
 
 /// トレーニング中のライブアクティビティ（ロック画面・Dynamic Island。2026-12-18 本人要望）。
-/// トレーニングを開始したら出し、終了したら消す。休憩中は、同じ表示の中に休憩の残り時間も出す
+/// トレーニングを開始したら出し、終了したら消す。休憩中は、同じ表示を休憩タイマーの見た目に切り替える
 /// （ロック画面に表示を2つ並べない）。経過時間と休憩の残りはシステムが数えるので、アプリが裏にいても進む。
 /// このファイルはアプリ本体とウィジェット拡張（FitLogRestActivity）の両方に入る。
 struct WorkoutActivityAttributes: ActivityAttributes {
