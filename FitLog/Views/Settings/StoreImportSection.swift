@@ -152,13 +152,15 @@ struct StoreImportSection: View {
         case .cannotMove: return "ファイルを移せなかったので、元の記録に戻しました。"
         case .cannotOpen: return "読み込む記録を開けなかったので、元の記録に戻しました。"
         case .interrupted: return "前回の入れ替えが途中で止まっていたので、元の記録に戻しました。"
+        case .cannotRecord: return "入れ替えの経過を書き残せなかったので、元の記録のままにしました。"
         }
     }
 
     /// 起動時の入れ替えの結果を知らせる文（何もしなかったときは nil）。
     static func launchNotice(_ result: StoreImport.ApplyResult) -> (title: String, message: String)? {
         switch result {
-        case .nothing:
+        case .nothing, .recoveryIncomplete:
+            // 元に戻しきれなかったときは、知らせではなく復旧の画面（StoreRecoveryView）を出す
             return nil
         case .applied:
             return ("記録を読み込みました", "前の記録は消さずに退避しています。")

@@ -22,15 +22,30 @@ final class StoreImportRecoveryTests: XCTestCase {
         try? fm.removeItem(at: root)
     }
 
-    /// 指定した回目の moveItem を失敗させる。
+    /// 指定した回目の moveItem・途中経過の書き込み・途中経過の削除を失敗させる。
     private final class FailingMoves: FileManager {
-        let failing: ClosedRange<Int>
+        var failing: ClosedRange<Int>
+        /// この段階の途中経過を書こうとしたら失敗させる
+        var failJournalPhases: Set<String> = []
+        var failRemovingJournal = false
         private(set) var moves = 0
-        init(failing: ClosedRange<Int>) { self.failing = failing }
+        init(failing: ClosedRange<Int> = 0...0) { self.failing = failing }
         override func moveItem(at srcURL: URL, to dstURL: URL) throws {
             moves += 1
             if failing.contains(moves) { throw CocoaError(.fileWriteUnknown) }
             try super.moveItem(at: srcURL, to: dstURL)
+        }
+        override func createFile(atPath path: String, contents data: Data?, attributes attr: [FileAttributeKey: Any]? = nil) -> Bool {
+            if path.hasSuffix("apply-journal.json"), let data,
+               let journal = try? JSONDecoder().decode(StoreImport.Journal.self, from: data),
+               failJournalPhases.contains(journal.phase.rawValue) {
+                return false
+            }
+            return super.createFile(atPath: path, contents: data, attributes: attr)
+        }
+        override func removeItem(at url: URL) throws {
+            if failRemovingJournal && url.lastPathComponent == "apply-journal.json" { throw CocoaError(.fileWriteUnknown) }
+            try super.removeItem(at: url)
         }
     }
 
@@ -229,7 +244,7 @@ final class StoreImportRecoveryTests: XCTestCase {
         // 退避3回と置く2回は通し、6回目以降（元に戻す操作）を失敗させる。開けないので元に戻そうとする
         let failing = FailingMoves(failing: 6...1000)
         XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
-                                                        open: { _ in throw OpenFailed() }), .failed(.cannotOpen))
+                                                        open: { _ in throw OpenFailed() }), .recoveryIncomplete)
         XCTAssertNotNil(StoreImport.readJournal(storeURL: current))
         XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current), .failed(.interrupted))
         assertCurrentRestored()
@@ -300,5 +315,197 @@ final class StoreImportRecoveryTests: XCTestCase {
         XCTAssertEqual(failed?.title, "記録を入れ替えられませんでした")
         XCTAssertTrue(failed?.message.contains("今の記録はそのままです") ?? false)
         XCTAssertTrue(failed?.message.contains("もう一度読み込むか") ?? false)
+    }
+
+    // MARK: - 元に戻したあとに止まった・書き残せなかった（2026-12-22 レビュー修正）
+
+    private var backupX: URL { StoreImport.importRoot(for: current).appending(path: "previous-x") }
+    private var held: URL { StoreImport.heldFolder(for: current) }
+    private let fullJournal = StoreImport.Journal(phase: .placed, backup: "previous-x", current: ["", "-wal", "-shm"],
+                                                  incoming: ["", "-wal"])
+
+    /// 元に戻して読み込む記録を held へ移した直後、途中経過を消す前に止まっても、元の本体を読み込む記録と取り違えない。
+    func testStopAfterMovingToHeldKeepsOriginalInPlace() throws {
+        try setUpCurrentAndPending()
+        try fm.createDirectory(at: backupX, withIntermediateDirectories: true)
+        try StoreImport.writeJournal(fullJournal, storeURL: current)
+        try fm.moveItem(at: StoreImport.pendingFolder(for: current), to: held)
+
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in XCTFail("開かない") }),
+                       .failed(.interrupted))
+        assertCurrentRestored()
+        assertHeld(.interrupted)
+    }
+
+    /// 元に戻し終えた（restored）あとは、ファイルの場所で見分け直さない。その後に開いてできた -wal も残す。
+    func testRestoredJournalIsNotReinterpreted() throws {
+        try setUpCurrentAndPending()
+        var journal = fullJournal
+        journal.phase = .restored
+        journal.reason = .cannotOpen
+        try fm.createDirectory(at: backupX, withIntermediateDirectories: true)
+        try StoreImport.writeJournal(journal, storeURL: current)
+        // 元に戻したあとで記録を開いて付けた（-wal が書き換わった）
+        try write("current-wal-with-new-record", file("-wal"))
+
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .failed(.cannotOpen))
+        XCTAssertEqual(read(file("")), "current")
+        XCTAssertEqual(read(file("-wal")), "current-wal-with-new-record")
+        XCTAssertEqual(read(file("-shm")), "current-shm")
+        assertHeld(.cannotOpen)
+    }
+
+    /// 途中経過を消せないまま何度起動しても、元の記録とその後の記録はそのまま。消せたら終わる。
+    func testJournalRemovalFailureIsSafeOnEveryLaunch() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failRemovingJournal = true
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in throw OpenFailed() }), .failed(.cannotOpen))
+        XCTAssertEqual(StoreImport.readJournal(storeURL: current)?.phase, .restored)
+        assertCurrentRestored()
+        // 元の記録を開いて記録を付けた
+        try write("current-wal-with-new-record", file("-wal"))
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing, open: { _ in }),
+                       .failed(.cannotOpen))
+        XCTAssertEqual(read(file("")), "current")
+        XCTAssertEqual(read(file("-wal")), "current-wal-with-new-record")
+        XCTAssertEqual(read(held.appending(path: "default.store")), "imported")
+        XCTAssertFalse(StoreImport.hasPending(storeURL: current))
+        // 消せるようになったら終わり、次からは何もしない
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .failed(.cannotOpen))
+        XCTAssertNil(StoreImport.readJournal(storeURL: current))
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .nothing)
+        XCTAssertEqual(read(file("-wal")), "current-wal-with-new-record")
+        XCTAssertEqual(StoreImport.heldFailure(storeURL: current), .cannotOpen)
+    }
+
+    /// 元に戻したことを書き残せなければ、通常の記録を開かない（recoveryIncomplete）。次の起動で続きから終える。
+    func testRestoredWriteFailureBlocksAndResumesNextLaunch() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failJournalPhases = ["restored"]
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in throw OpenFailed() }), .recoveryIncomplete)
+        XCTAssertEqual(StoreImport.readJournal(storeURL: current)?.phase, .placed)
+        assertCurrentRestored()
+        XCTAssertTrue(fm.fileExists(atPath: StoreImport.pendingFolder(for: current).appending(path: "default.store").path))
+
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in XCTFail("開かない") }),
+                       .failed(.interrupted))
+        assertCurrentRestored()
+        assertHeld(.interrupted)
+    }
+
+    /// 二重の失敗（開けない・戻したことも書けない・途中経過も消せない）のあとも、次の起動で元の記録に戻る。
+    func testDoubleFailureThenLaterLaunchRestores() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failJournalPhases = ["restored", "done"]
+        failing.failRemovingJournal = true
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in throw OpenFailed() }), .recoveryIncomplete)
+        // 次の起動でも同じく書けない
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in XCTFail("開かない") }), .recoveryIncomplete)
+        assertCurrentRestored()
+        // 書けるようになった起動で終わる
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in XCTFail("開かない") }),
+                       .failed(.interrupted))
+        assertCurrentRestored()
+        assertHeld(.interrupted)
+    }
+
+    /// 済んだこと（done）を書けなくても、途中経過を消せれば入れ替えは済む。
+    func testDoneWriteFailureWithRemovableJournalApplies() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failJournalPhases = ["done"]
+        guard case .applied = StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing, open: { _ in }) else {
+            return XCTFail("入れ替わっていない")
+        }
+        XCTAssertEqual(read(file("")), "imported")
+        XCTAssertNil(StoreImport.readJournal(storeURL: current))
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .nothing)
+        XCTAssertEqual(read(file("")), "imported")
+    }
+
+    /// done を書けず途中経過も消せなければ、取り違えないよう元の記録に戻す。
+    func testDoneWriteAndRemovalFailureRollsBack() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failJournalPhases = ["done"]
+        failing.failRemovingJournal = true
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing, open: { _ in }),
+                       .failed(.cannotRecord))
+        assertCurrentRestored()
+        XCTAssertEqual(StoreImport.readJournal(storeURL: current)?.phase, .restored)
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .failed(.cannotRecord))
+        assertCurrentRestored()
+        assertHeld(.cannotRecord)
+    }
+
+    /// 最初の途中経過を書けなければ、何も動かさずに読み込みを止める（自動ではやり直さない）。
+    func testFirstJournalWriteFailureMovesNothing() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failJournalPhases = ["moving"]
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing, open: { _ in }),
+                       .failed(.cannotRecord))
+        XCTAssertEqual(failing.moves, 1, "held へ移す1回だけ")
+        assertCurrentRestored()
+        assertHeld(.cannotRecord)
+    }
+
+    /// 途中経過が読めなければ、ファイルに触らず通常の記録も開かない。
+    func testUnreadableJournalBlocksWithoutTouchingFiles() throws {
+        try setUpCurrentAndPending()
+        try write("{broken", StoreImport.journalURL(for: current))
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in XCTFail("開かない") }),
+                       .recoveryIncomplete)
+        assertCurrentRestored()
+        XCTAssertTrue(StoreImport.hasPending(storeURL: current))
+        XCTAssertEqual(StoreRecoveryView.status(after: StoreImport.recoverIfNeeded(storeURL: current)), .stillBlocked)
+        XCTAssertNil(StoreImportSection.launchNotice(.recoveryIncomplete))
+    }
+
+    /// 復旧の画面の「もう一度復旧する」は、止まったところから続けて終える。
+    func testRecoveryViewRetryResumes() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failJournalPhases = ["restored"]
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in throw OpenFailed() }), .recoveryIncomplete)
+        XCTAssertEqual(StoreRecoveryView.status(after: StoreImport.recoverIfNeeded(storeURL: current)), .recovered)
+        assertCurrentRestored()
+        assertHeld(.interrupted)
+        XCTAssertEqual(StoreRecoveryView.status(after: nil), .recovered)
+    }
+
+    /// 本物のストア（-wal あり）で、戻したことを書けなくても元の記録と -wal を保ち、次の起動で開ける。
+    func testRealStoreWithWALSurvivesDoubleFailure() throws {
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        // 作ったストアを閉じてから中身を控える（閉じる前に控えると、閉じたときの書き込みで変わる）
+        try autoreleasepool {
+            let container = try ModelContainer(for: Schema(FitLogSchema.models), configurations: ModelConfiguration(url: current))
+            let context = ModelContext(container)
+            for day in 0..<3 {
+                context.insert(WorkoutSession(date: Date(timeIntervalSince1970: 1_765_000_000 + Double(day) * 86_400),
+                                              status: .completed))
+            }
+            try context.save()
+        }
+        let before = StoreImport.suffixes.map { (try? Data(contentsOf: file($0))) }
+        let pending = StoreImport.pendingFolder(for: current)
+        try write("imported", pending.appending(path: "default.store"))
+        let failing = FailingMoves()
+        failing.failJournalPhases = ["restored"]
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in throw OpenFailed() }), .recoveryIncomplete)
+        XCTAssertEqual(StoreImport.suffixes.map { (try? Data(contentsOf: file($0))) }, before, "元の記録と -wal が変わった")
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current), .failed(.interrupted))
+        XCTAssertEqual(StoreImport.suffixes.map { (try? Data(contentsOf: file($0))) }, before)
+        let reopened = try ModelContainer(for: Schema(FitLogSchema.models), configurations: ModelConfiguration(url: current))
+        XCTAssertEqual(try ModelContext(reopened).fetchCount(FetchDescriptor<WorkoutSession>()), 3)
     }
 }
