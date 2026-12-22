@@ -50,6 +50,8 @@ enum StoreImport {
         case empty
         /// ファイルを写せなかった（iCloud から取り込み中など）
         case cannotCopy
+        /// 前回の入れ替えの後片づけが終わっていない（新しい準備を、前回の後片づけに消されないよう受け付けない）
+        case previousRunNotSettled
     }
 
     /// 選んだファイルの組。
@@ -181,6 +183,7 @@ enum StoreImport {
     /// 確かめた写しを、次の起動で入れ替える場所へ置く。前の準備や、入れ替えられなかった記録があれば置き換える。
     static func stage(_ prepared: Prepared, storeURL: URL = FitLogSchema.storeURL,
                       fileManager: FileManager = .default) throws {
+        try settlePreviousRun(storeURL: storeURL, fileManager: fileManager)
         let root = importRoot(for: storeURL)
         let pending = pendingFolder(for: storeURL)
         let incoming = root.appending(path: "pending-incoming")
@@ -200,6 +203,29 @@ enum StoreImport {
         // 新しく選び直したので、前に入れ替えられなかった記録は使わない
         try? fileManager.removeItem(at: heldFolder(for: storeURL))
         try? fileManager.removeItem(at: prepared.folder.deletingLastPathComponent())
+    }
+
+    /// 前回の入れ替えの後片づけ（done・restored の途中経過）が残っていれば、いま済ませる。
+    /// 済ませられなければ投げる。残ったまま新しい準備を置くと、次の起動で前回の後片づけが
+    /// 新しい準備を消したり held へ移したりするため（2026-12-22 レビュー修正）。
+    /// アプリを開いている間に残りうるのは done・restored だけ（moving・placed なら記録を開かずに止まっている）。
+    static func settlePreviousRun(storeURL: URL = FitLogSchema.storeURL, fileManager: FileManager = .default) throws {
+        switch journalState(storeURL: storeURL, fileManager: fileManager) {
+        case .none:
+            return
+        case .unreadable:
+            throw Failure.previousRunNotSettled
+        case .found(let journal):
+            switch journal.phase {
+            case .done:
+                finish(storeURL: storeURL, fileManager: fileManager)
+            case .restored:
+                completeRestore(journal, storeURL: storeURL, fileManager: fileManager)
+            case .moving, .placed:
+                throw Failure.previousRunNotSettled
+            }
+        }
+        if fileManager.fileExists(atPath: journalURL(for: storeURL).path) { throw Failure.previousRunNotSettled }
     }
 
     /// 準備を取り消す（次の起動で入れ替えない）。
@@ -229,6 +255,10 @@ enum StoreImport {
         /// 元の記録に戻しきれなかった（または途中経過を読めない）。記録を守るため、通常の記録は開かない。
         /// ファイルは動かしたところで止めてあり、次の起動か「もう一度復旧する」で続きから戻す
         case recoveryIncomplete
+        /// 入れ替えを始められず（途中経過を書けない）、読み込む記録を held へ移して保留にもできなかった。
+        /// 記録はまだ何も動かしていないが、このまま通常の記録を開くと次の起動で準備が自動で入れ替わり、
+        /// その間の記録が隠れるので、通常の記録は開かない。「もう一度試す」で保留にする
+        case holdIncomplete
     }
 
     /// 入れ替えの途中経過。動かす前に書き、段階が進むたびに書き換える。
@@ -340,16 +370,11 @@ enum StoreImport {
             try writeJournal(journal, storeURL: storeURL, fileManager: fileManager)
         } catch {
             // まだ何も動かしていない。途中経過を書けないまま動かすと止まったときに戻せないので、入れ替えない。
-            // 読み込む記録は held へ移し、次の起動で自動ではやり直さない
+            // 読み込む記録は held へ移し、次の起動で自動ではやり直さない。移せなければ通常の記録を開かない
             try? fileManager.removeItem(at: journalURL(for: storeURL))
             try? fileManager.removeItem(at: backup)
-            let held = heldFolder(for: storeURL)
-            if (try? fileManager.removeItem(at: held)) != nil || !fileManager.fileExists(atPath: held.path),
-               (try? fileManager.moveItem(at: pending, to: held)) != nil {
-                _ = fileManager.createFile(atPath: held.appending(path: "reason").path,
-                                           contents: Data(ApplyFailure.cannotRecord.rawValue.utf8))
-            }
-            return .failed(.cannotRecord)
+            return holdPending(reason: .cannotRecord, storeURL: storeURL, fileManager: fileManager)
+                ? .failed(.cannotRecord) : .holdIncomplete
         }
         do {
             for suffix in journal.current {
@@ -383,6 +408,31 @@ enum StoreImport {
         }
         finish(storeURL: storeURL, fileManager: fileManager)
         return .applied(backup: backup)
+    }
+
+    /// 準備を held へ移して保留にする（次の起動で自動では入れ替えない）。移せたら true。
+    static func holdPending(reason: ApplyFailure, storeURL: URL = FitLogSchema.storeURL,
+                            fileManager: FileManager = .default) -> Bool {
+        let pending = pendingFolder(for: storeURL)
+        let held = heldFolder(for: storeURL)
+        do {
+            if fileManager.fileExists(atPath: held.path) { try fileManager.removeItem(at: held) }
+            try fileManager.moveItem(at: pending, to: held)
+        } catch {
+            return false
+        }
+        _ = fileManager.createFile(atPath: held.appending(path: "reason").path, contents: Data(reason.rawValue.utf8))
+        return true
+    }
+
+    /// 通常の記録を開かずに止まっている（recoveryIncomplete・holdIncomplete）ときの「もう一度試す」。
+    /// 途中経過があれば続きから元に戻し、なければ残っている準備を保留にする。nil なら、もう止める理由はない。
+    static func resumeBlocked(storeURL: URL = FitLogSchema.storeURL,
+                              fileManager: FileManager = .default) -> ApplyResult? {
+        if let recovered = recoverIfNeeded(storeURL: storeURL, fileManager: fileManager) { return recovered }
+        guard hasPending(storeURL: storeURL, fileManager: fileManager) else { return nil }
+        return holdPending(reason: .cannotRecord, storeURL: storeURL, fileManager: fileManager)
+            ? .failed(.cannotRecord) : .holdIncomplete
     }
 
     /// 置いた記録が FIT LOG の記録として開けるか（開けなければ投げる）。
@@ -490,6 +540,7 @@ enum StoreImport {
 
     /// 入れ替えられなかった記録で、もう一度試す（次の起動で入れ替える）。本人が選んだときだけ呼ぶ。
     static func retryHeld(storeURL: URL = FitLogSchema.storeURL, fileManager: FileManager = .default) throws {
+        try settlePreviousRun(storeURL: storeURL, fileManager: fileManager)
         let held = heldFolder(for: storeURL)
         let pending = pendingFolder(for: storeURL)
         try? fileManager.removeItem(at: held.appending(path: "reason"))

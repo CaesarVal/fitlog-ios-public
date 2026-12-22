@@ -508,4 +508,137 @@ final class StoreImportRecoveryTests: XCTestCase {
         let reopened = try ModelContainer(for: Schema(FitLogSchema.models), configurations: ModelConfiguration(url: current))
         XCTAssertEqual(try ModelContext(reopened).fetchCount(FetchDescriptor<WorkoutSession>()), 3)
     }
+
+    // MARK: - 保留にできない・前回の後片づけが残っている（2026-12-22 再レビュー修正）
+
+    private func preparedSecond() throws -> StoreImport.Prepared {
+        let folder = root.appending(path: "work-\(UUID().uuidString)/original")
+        try write("second", folder.appending(path: "default.store"))
+        return StoreImport.Prepared(folder: folder,
+                                    preview: StoreImport.Preview(sessions: 1, completedSessions: 1, routines: 0,
+                                                                 latestSessionDate: nil, hasWAL: false))
+    }
+
+    /// 最初の途中経過も書けず held へも移せなければ、通常の記録を開かない（holdIncomplete）。何も動かさない。
+    func testHoldFailureBlocksWithoutTouchingRecords() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves(failing: 1...1)
+        failing.failJournalPhases = ["moving"]
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in XCTFail("開かない") }), .holdIncomplete)
+        assertCurrentRestored()
+        XCTAssertTrue(StoreImport.hasPending(storeURL: current))
+        XCTAssertNil(StoreImport.readJournal(storeURL: current))
+        XCTAssertNil(StoreImportSection.launchNotice(.holdIncomplete))
+        XCTAssertEqual(StoreRecoveryView.status(after: .holdIncomplete), .stillBlocked)
+    }
+
+    /// 「もう一度試す」がまだ移せなければ止めたまま。移せたら保留になり、次の起動では入れ替えない。
+    func testResumeBlockedHoldsPendingThenNextLaunchDoesNothing() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves(failing: 1...1000)
+        failing.failJournalPhases = ["moving"]
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing, open: { _ in }),
+                       .holdIncomplete)
+        XCTAssertEqual(StoreImport.resumeBlocked(storeURL: current, fileManager: failing), .holdIncomplete)
+        XCTAssertEqual(StoreImport.resumeBlocked(storeURL: current), .failed(.cannotRecord))
+        XCTAssertEqual(StoreRecoveryView.status(after: .failed(.cannotRecord)), .recovered)
+        assertHeld(.cannotRecord)
+        // 次の起動（記録を開く）では入れ替えない
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .nothing)
+        assertCurrentRestored()
+        XCTAssertNil(StoreImport.resumeBlocked(storeURL: current))
+    }
+
+    /// 保留にせず開き直したときは、記録を開いていないので、準備した読み込みをそのまま試してよい（元の記録は退避される）。
+    func testHoldFailureThenRestartRetriesApplySafely() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves(failing: 1...1)
+        failing.failJournalPhases = ["moving"]
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing, open: { _ in }),
+                       .holdIncomplete)
+        guard case .applied(let backup) = StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }) else {
+            return XCTFail("入れ替わっていない")
+        }
+        XCTAssertEqual(read(file("")), "imported")
+        XCTAssertEqual(read(backup.appending(path: "default.store")), "current")
+        XCTAssertEqual(read(backup.appending(path: "default.store-wal")), "current-wal")
+    }
+
+    /// 前回の done が消せずに残っていても、新しい準備の前に後片づけを済ませ、次の起動で新しい準備を入れ替える。
+    func testStaleDoneJournalIsSettledBeforeStage() throws {
+        try write("imported", file(""))
+        try fm.createDirectory(at: StoreImport.importRoot(for: current), withIntermediateDirectories: true)
+        try StoreImport.writeJournal(StoreImport.Journal(phase: .done, backup: "previous-x", current: [""], incoming: [""]),
+                                     storeURL: current)
+        try StoreImport.stage(try preparedSecond(), storeURL: current)
+        XCTAssertNil(StoreImport.readJournal(storeURL: current))
+        XCTAssertTrue(StoreImport.hasPending(storeURL: current))
+        guard case .applied = StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }) else {
+            return XCTFail("新しい準備が入れ替わっていない")
+        }
+        XCTAssertEqual(read(file("")), "second")
+    }
+
+    /// 前回の restored が消せないうちは新しい準備を受け付けない。開き直して片づいたあとの準備は、前回の処理に消されない。
+    func testUnremovableRestoredJournalRejectsStageUntilSettled() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failRemovingJournal = true
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in throw OpenFailed() }), .failed(.cannotOpen))
+        XCTAssertEqual(StoreImport.readJournal(storeURL: current)?.phase, .restored)
+
+        XCTAssertThrowsError(try StoreImport.stage(try preparedSecond(), storeURL: current, fileManager: failing)) {
+            XCTAssertEqual($0 as? StoreImport.Failure, .previousRunNotSettled)
+        }
+        XCTAssertFalse(StoreImport.hasPending(storeURL: current), "受け付けなかった準備が置かれている")
+        XCTAssertEqual(StoreImportSection.stageErrorMessage(StoreImport.Failure.previousRunNotSettled),
+                       StoreImportSection.message(for: .previousRunNotSettled))
+
+        // 開き直すと前回の後片づけが終わる
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }), .failed(.cannotOpen))
+        XCTAssertNil(StoreImport.readJournal(storeURL: current))
+        // そのあとの準備は、次の起動で前回の処理に消されず入れ替わる
+        try StoreImport.stage(try preparedSecond(), storeURL: current)
+        guard case .applied = StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }) else {
+            return XCTFail("新しい準備が入れ替わっていない")
+        }
+        XCTAssertEqual(read(file("")), "second")
+        XCTAssertNil(StoreImport.heldFailure(storeURL: current))
+    }
+
+    /// 前回の restored が消せないうちは「もう一度読み込む」も受け付けない。片づいたあとは次の起動で入れ替わる。
+    func testUnremovableRestoredJournalRejectsRetryHeldUntilSettled() throws {
+        try setUpCurrentAndPending()
+        let failing = FailingMoves()
+        failing.failRemovingJournal = true
+        XCTAssertEqual(StoreImport.applyPendingIfNeeded(storeURL: current, fileManager: failing,
+                                                        open: { _ in throw OpenFailed() }), .failed(.cannotOpen))
+        XCTAssertThrowsError(try StoreImport.retryHeld(storeURL: current, fileManager: failing)) {
+            XCTAssertEqual($0 as? StoreImport.Failure, .previousRunNotSettled)
+        }
+        XCTAssertFalse(StoreImport.hasPending(storeURL: current))
+        XCTAssertEqual(read(held.appending(path: "default.store")), "imported")
+
+        // 後片づけを済ませられれば、その場でやり直せる
+        try StoreImport.retryHeld(storeURL: current)
+        XCTAssertNil(StoreImport.readJournal(storeURL: current))
+        XCTAssertTrue(StoreImport.hasPending(storeURL: current))
+        guard case .applied = StoreImport.applyPendingIfNeeded(storeURL: current, open: { _ in }) else {
+            return XCTFail("やり直した準備が入れ替わっていない")
+        }
+        XCTAssertEqual(read(file("")), "imported")
+        XCTAssertEqual(read(file("-wal")), "imported-wal")
+    }
+
+    /// 途中経過が読めないときも、新しい準備を受け付けない。
+    func testUnreadableJournalRejectsStage() throws {
+        try write("current", file(""))
+        try write("{broken", StoreImport.journalURL(for: current))
+        XCTAssertThrowsError(try StoreImport.stage(try preparedSecond(), storeURL: current)) {
+            XCTAssertEqual($0 as? StoreImport.Failure, .previousRunNotSettled)
+        }
+        XCTAssertFalse(StoreImport.hasPending(storeURL: current))
+    }
 }

@@ -30,7 +30,7 @@ struct StoreImportSection: View {
                         try StoreImport.retryHeld()
                         staged = true
                     } catch {
-                        errorMessage = "準備できませんでした。今の記録はそのままです。もう一度お試しください。"
+                        errorMessage = Self.stageErrorMessage(error)
                     }
                     refresh()
                 }
@@ -115,7 +115,7 @@ struct StoreImportSection: View {
             try StoreImport.stage(prepared)
             staged = true
         } catch {
-            errorMessage = "準備できませんでした。今の記録はそのままです。もう一度お試しください。"
+            errorMessage = Self.stageErrorMessage(error)
         }
         self.prepared = nil
         refresh()
@@ -159,7 +159,7 @@ struct StoreImportSection: View {
     /// 起動時の入れ替えの結果を知らせる文（何もしなかったときは nil）。
     static func launchNotice(_ result: StoreImport.ApplyResult) -> (title: String, message: String)? {
         switch result {
-        case .nothing, .recoveryIncomplete:
+        case .nothing, .recoveryIncomplete, .holdIncomplete:
             // 元に戻しきれなかったときは、知らせではなく復旧の画面（StoreRecoveryView）を出す
             return nil
         case .applied:
@@ -170,6 +170,14 @@ struct StoreImportSection: View {
         }
     }
 
+    /// 準備（stage・もう一度読み込む）に失敗したときの文。
+    static func stageErrorMessage(_ error: Error) -> String {
+        if let failure = error as? StoreImport.Failure, failure == .previousRunNotSettled {
+            return message(for: failure)
+        }
+        return "準備できませんでした。今の記録はそのままです。もう一度お試しください。"
+    }
+
     static func message(for failure: StoreImport.Failure) -> String {
         switch failure {
         case .noStoreFile: return "default.store が選ばれていません。default.store を選んでください。"
@@ -178,6 +186,7 @@ struct StoreImportSection: View {
         case .cannotOpen: return "FIT LOG の記録として開けませんでした。今の記録はそのままです。"
         case .empty: return "トレーニング記録もルーティンも入っていません。空の記録では入れ替えません。"
         case .cannotCopy: return "ファイルを読み込めませんでした。iCloud にある場合は、ダウンロードが終わってからもう一度お試しください。"
+        case .previousRunNotSettled: return "前回の記録の入れ替えの後片づけが終わっていません。アプリを完全に終了して開き直してから、もう一度お試しください。今の記録はそのままです。"
         }
     }
 }

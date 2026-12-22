@@ -18,7 +18,7 @@ struct FitLogApp: App {
         let result = StoreImport.applyPendingIfNeeded()
         importResult = result
         _showImportNotice = State(initialValue: StoreImportSection.launchNotice(result) != nil)
-        recoveryBlocked = result == .recoveryIncomplete
+        recoveryBlocked = result == .recoveryIncomplete || result == .holdIncomplete
         if recoveryBlocked {
             // 半端な記録を開かない（開くと -wal ができ、続きから戻すときに取り違える）。画面用に空の一時ストアだけ作る
             do {
@@ -49,7 +49,7 @@ struct FitLogApp: App {
     var body: some Scene {
         WindowGroup {
             if recoveryBlocked {
-                StoreRecoveryView()
+                StoreRecoveryView(kind: importResult)
             } else {
                 mainContent
             }
